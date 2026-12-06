@@ -1,0 +1,16 @@
+{
+  "name": "linkrot-patrol",
+  "version": "0.1.0",
+  "description": "Markdown, static-site, and social-card link auditor.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@ffimpl/cli": "^0.1.1"
+  }
+}
