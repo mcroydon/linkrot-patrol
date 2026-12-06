@@ -6,6 +6,7 @@
 import { statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
 import { documentKind, publicCandidates, resolvePublicDirs } from './local-check.js';
 
 const DEFAULT_IGNORE = ['node_modules', '.git'];
@@ -95,10 +96,13 @@ export function auditSocialCardHtml(html, options = {}) {
   }
 }
 
-/** Audit every HTML file under `root` (skipping `ignore`, default node_modules/.git). */
+/**
+ * Audit every HTML file under `root`, skipping `ignore` entries (basenames or
+ * root-relative paths/globs, see ignore.js; default node_modules/.git).
+ */
 export async function auditSocialCards(root, options = {}) {
   const rootDir = path.resolve(root);
-  const ignore = new Set(options.ignore ?? DEFAULT_IGNORE);
+  const ignore = createIgnoreMatcher(options.ignore ?? DEFAULT_IGNORE);
   const files = (await walk(rootDir, ignore, [])).map((abs) => path.relative(rootDir, abs).split(path.sep).join('/')).sort();
   const findings = [];
   for (const file of files) {
@@ -139,11 +143,11 @@ function scan(source) {
   return { meta, canonical, icons, headLine };
 }
 
-async function walk(dir, ignore, out) {
+async function walk(dir, isIgnored, out, rootDir = dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (ignore.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) await walk(full, ignore, out);
+    if (isIgnored(toPosixRelative(rootDir, full))) continue;
+    if (entry.isDirectory()) await walk(full, isIgnored, out, rootDir);
     else if (entry.isFile() && documentKind(full) === 'html') out.push(full);
   }
   return out;

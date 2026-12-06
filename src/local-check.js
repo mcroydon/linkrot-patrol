@@ -4,6 +4,7 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
 import { parseMarkdown } from './markdown.js';
 
 const MARKDOWN_EXT = new Set(['.md', '.markdown', '.mdown', '.mkd']);
@@ -26,7 +27,8 @@ export function documentKind(file) {
 
 /**
  * Check every Markdown/HTML file under `root`.
- * Options: `ignore` (directory/file names to skip, default node_modules/.git),
+ * Options: `ignore` (basenames, or root-relative paths/globs such as
+ * `apps/story/index.html` or `docs/**` — see ignore.js; default node_modules/.git),
  * `extensions` (fallback extensions for extension-less links, e.g. ['.html']),
  * `publicDir` (path or array of paths, relative to `root`, searched for local
  * targets that do not exist at their direct location — e.g. Vite's `public/`).
@@ -36,7 +38,7 @@ export function documentKind(file) {
  */
 export async function checkLocalLinks(root, options = {}) {
   const rootDir = path.resolve(root);
-  const ignore = new Set(options.ignore ?? DEFAULT_IGNORE);
+  const ignore = createIgnoreMatcher(options.ignore ?? DEFAULT_IGNORE);
   const extensions = options.extensions ?? [];
   const publicDirs = resolvePublicDirs(rootDir, options.publicDir);
   const files = (await walk(rootDir, ignore, [])).sort((a, b) => compare(relative(rootDir, a), relative(rootDir, b)));
@@ -91,11 +93,11 @@ export function parseHtml(source) {
   return { refs, ids };
 }
 
-async function walk(dir, ignore, out) {
+async function walk(dir, isIgnored, out, rootDir = dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (ignore.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) await walk(full, ignore, out);
+    if (isIgnored(toPosixRelative(rootDir, full))) continue;
+    if (entry.isDirectory()) await walk(full, isIgnored, out, rootDir);
     else if (entry.isFile() && documentKind(full)) out.push(full);
   }
   return out;

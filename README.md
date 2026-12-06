@@ -44,7 +44,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--only-failures` | Hide `ok` entries from text/markdown output |
 | `--strict` | Treat warnings as failures |
 | `--timeout <ms>` | Per-request HTTP timeout (default: `10000`) |
-| `--ignore <name>` | File/directory name to skip; repeatable (`node_modules` and `.git` are always skipped) |
+| `--ignore <pattern>` | File/directory to skip; repeatable (`node_modules` and `.git` are always skipped). A bare name (`dist`) matches at any depth; an entry with a `/` is a path relative to `[dir]` (`apps/story/index.html`) and may use `*`, `?`, and `**` globs (`examples/01-*/**`, `docs/**/*.draft.md`) |
 | `-h`, `--help` | Show help |
 
 ### Exit codes
