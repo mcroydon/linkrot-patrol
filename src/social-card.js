@@ -6,7 +6,7 @@
 import { statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { documentKind } from './local-check.js';
+import { documentKind, publicCandidates, resolvePublicDirs } from './local-check.js';
 
 const DEFAULT_IGNORE = ['node_modules', '.git'];
 const TAG = /<([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
@@ -22,6 +22,8 @@ const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
  * - `maxTitleLength` (default 70) / `maxDescriptionLength` (default 200)
  * - `baseUrl` + `rootDir`: map same-site og:image / icon URLs to files under rootDir
  *   and report missing ones as broken.
+ * - `publicDir`: path or array of paths (relative to rootDir) also searched for
+ *   those assets, e.g. Vite/Astro/Next.js `public/`.
  */
 export function auditSocialCardHtml(html, options = {}) {
   const file = options.file ?? null;
@@ -84,8 +86,12 @@ export function auditSocialCardHtml(html, options = {}) {
     let rel;
     try { rel = decodeURIComponent(url.pathname.slice(base.pathname.length)); } catch { rel = url.pathname.slice(base.pathname.length); }
     const abs = path.join(path.resolve(rootDir), rel);
-    const info = statOrNull(abs);
-    if (!info?.isFile()) add(line, target, 'broken', `${label} file not found: ${rel || '/'}`);
+    if (statOrNull(abs)?.isFile()) return;
+    const publicDirs = resolvePublicDirs(path.resolve(rootDir), options.publicDir);
+    // Try the site-root path, then (for relative/root-absolute hrefs) the href as written.
+    const local = !/^[A-Za-z][A-Za-z0-9+.-]*:|^\/\//.test(target) ? safeDecode(target.replace(/[?#].*$/, '')) : null;
+    const candidates = [...publicCandidates(publicDirs, rel), ...(local ? publicCandidates(publicDirs, local) : [])];
+    if (!candidates.some((c) => statOrNull(c)?.isFile())) add(line, target, 'broken', `${label} file not found: ${rel || '/'}`);
   }
 }
 
@@ -148,6 +154,10 @@ function statOrNull(p) {
 }
 
 const blank = (s) => s.replace(/[^\n]/g, ' ');
+
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
 
 function decodeEntities(s) {
   return s.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {

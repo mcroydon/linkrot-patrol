@@ -18,6 +18,8 @@ const SCHEMA = {
   ignorePatterns: [isStringArray, 'an array of strings'],
   extensions: [isStringArray, 'an array of strings'],
   baseUrl: [(v) => typeof v === 'string', 'a string'],
+  publicDir: [(v) => (typeof v === 'string' && v.trim() !== '')
+    || (isStringArray(v) && v.every((s) => s.trim() !== '')), 'a non-empty string or an array of non-empty strings'],
   timeoutMs: [(v) => typeof v === 'number' && Number.isFinite(v) && v > 0, 'a positive number'],
   strict: [isBoolean, 'a boolean'],
   social: [isBoolean, 'a boolean'],

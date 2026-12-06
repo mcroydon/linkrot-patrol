@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { checkLocalLinks, documentKind, parseHtml } from '../src/local-check.js';
+import { checkLocalLinks, documentKind, parseHtml, publicCandidates, resolvePublicDirs } from '../src/local-check.js';
 
 const lines = (...l) => l.join('\n');
 const brief = (findings) => findings.map((f) => [f.file, f.line, f.target, f.status]);
@@ -184,4 +184,51 @@ test('parseHtml and documentKind helpers', () => {
   assert.deepEqual(parseHtml(''), { refs: [], ids: new Set() });
   assert.deepEqual(['a.md', 'B.MARKDOWN', 'c.html', 'd.HTM', 'e.txt', 'f'].map(documentKind),
     ['markdown', 'markdown', 'html', 'html', null, null]);
+});
+
+test('publicDir resolves missing local assets from public directories', async (t) => {
+  const dir = await fixture(t, {
+    'index.html': lines(
+      '<link rel="icon" href="/favicon.svg">',
+      '<img src="./logo.png"> <img src="/missing.png">',
+      '<a href="../linkrot-escape-check.txt">x</a> <a href="/robots.txt">r</a>',
+    ),
+    'src/page.md': '![logo](./logo.png) [about](/about/) [direct](../index.html#top)\n',
+    'public/favicon.svg': '<svg/>',
+    'public/logo.png': 'png',
+    'public/about/index.html': '<p>about</p>',
+    'static/robots.txt': 'User-agent: *',
+    'linkrot-escape-check.txt': 'outside public',
+  });
+  const status = (findings) => findings.map((f) => `${f.file}:${f.line} ${f.target} ${f.status}`);
+  assert.deepEqual(status(await checkLocalLinks(dir, { publicDir: ['public', 'static'] })), [
+    'index.html:1 /favicon.svg ok',
+    'index.html:2 ./logo.png ok',
+    'index.html:2 /missing.png broken',
+    'index.html:3 ../linkrot-escape-check.txt broken',
+    'index.html:3 /robots.txt ok',
+    'src/page.md:1 ./logo.png ok',
+    'src/page.md:1 /about/ ok',
+    'src/page.md:1 ../index.html#top ok',
+  ]);
+  const single = await checkLocalLinks(dir, { publicDir: 'public' });
+  assert.equal(single.find((f) => f.target === '/robots.txt').status, 'broken');
+  assert.equal(single.find((f) => f.target === '/favicon.svg').status, 'ok');
+  const none = await checkLocalLinks(dir);
+  assert.deepEqual(none.filter((f) => f.status === 'broken').map((f) => f.target),
+    ['/favicon.svg', './logo.png', '/missing.png', '../linkrot-escape-check.txt', '/robots.txt', './logo.png', '/about/']);
+  assert.equal(none.find((f) => f.target === '/missing.png').reason, 'file not found: missing.png');
+});
+
+test('publicCandidates strips ./ and / and refuses to escape the public directory', () => {
+  const pub = path.resolve('/site/public');
+  assert.deepEqual(publicCandidates([pub], './img/a.png'), [path.join(pub, 'img/a.png')]);
+  assert.deepEqual(publicCandidates([pub], '/favicon.svg'), [path.join(pub, 'favicon.svg')]);
+  assert.deepEqual(publicCandidates([pub], '..notes.txt'), [path.join(pub, '..notes.txt')]);
+  for (const target of ['../secret', 'a/../../secret', '/', './', '']) {
+    assert.deepEqual(publicCandidates([pub], target), [], target);
+  }
+  assert.deepEqual(resolvePublicDirs('/site', undefined), []);
+  assert.deepEqual(resolvePublicDirs(path.resolve('/site'), ['public', '', 'static']),
+    [pub, path.resolve('/site/static')]);
 });

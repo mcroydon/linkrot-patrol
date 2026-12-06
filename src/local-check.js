@@ -27,7 +27,9 @@ export function documentKind(file) {
 /**
  * Check every Markdown/HTML file under `root`.
  * Options: `ignore` (directory/file names to skip, default node_modules/.git),
- * `extensions` (fallback extensions for extension-less links, e.g. ['.html']).
+ * `extensions` (fallback extensions for extension-less links, e.g. ['.html']),
+ * `publicDir` (path or array of paths, relative to `root`, searched for local
+ * targets that do not exist at their direct location — e.g. Vite's `public/`).
  * Returns findings `{ file, line, target, status, reason }` where status is
  * 'ok', 'broken', or 'skipped' (anchor could not be verified). External URLs
  * (any scheme, or protocol-relative `//host`) are not reported.
@@ -36,13 +38,14 @@ export async function checkLocalLinks(root, options = {}) {
   const rootDir = path.resolve(root);
   const ignore = new Set(options.ignore ?? DEFAULT_IGNORE);
   const extensions = options.extensions ?? [];
+  const publicDirs = resolvePublicDirs(rootDir, options.publicDir);
   const files = (await walk(rootDir, ignore, [])).sort((a, b) => compare(relative(rootDir, a), relative(rootDir, b)));
   const cache = new Map();
   const load = (abs) => cache.get(abs) ?? cache.set(abs, loadDocument(abs)).get(abs);
   const findings = [];
   for (const abs of files) {
     for (const ref of (await load(abs)).refs) {
-      const result = await checkReference(ref.target, abs, { rootDir, extensions, load });
+      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, publicDirs });
       if (result) findings.push({ file: relative(rootDir, abs), line: ref.line, target: ref.target, ...result });
     }
   }
@@ -131,7 +134,30 @@ function maskMarkdownCode(source) {
   }).join('\n');
 }
 
-async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load }) {
+/** Normalize a `publicDir` option (string, string[], or undefined) to absolute paths under `rootDir`. */
+export function resolvePublicDirs(rootDir, publicDir) {
+  const dirs = publicDir === undefined || publicDir === null ? [] : [publicDir].flat();
+  return dirs.filter((d) => typeof d === 'string' && d.trim() !== '').map((d) => path.resolve(rootDir, d));
+}
+
+/**
+ * Candidate absolute paths for a decoded local `target` inside each public
+ * directory: leading `./` and `/` are stripped, and candidates that would
+ * escape their public directory (via `..`) are dropped.
+ */
+export function publicCandidates(publicDirs, target) {
+  const stripped = String(target).replace(/^(?:\.\/|\/)+/, '');
+  if (!stripped) return [];
+  const out = [];
+  for (const dir of publicDirs) {
+    const candidate = path.resolve(dir, stripped);
+    const rel = path.relative(dir, candidate);
+    if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) out.push(candidate);
+  }
+  return out;
+}
+
+async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, publicDirs = [] }) {
   const raw = rawTarget.trim();
   if (!raw || SCHEME.test(raw) || raw.startsWith('//')) return null;
   const hash = raw.indexOf('#');
@@ -146,6 +172,10 @@ async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load 
     const decoded = safeDecode(pathPart);
     const abs = decoded.startsWith('/') ? path.join(rootDir, decoded) : path.resolve(path.dirname(sourceAbs), decoded);
     resolved = await resolveFile(abs, extensions, decoded.endsWith('/'));
+    for (const candidate of resolved ? [] : publicCandidates(publicDirs, decoded)) {
+      resolved = await resolveFile(candidate, extensions, decoded.endsWith('/'));
+      if (resolved) break;
+    }
     if (!resolved) return broken(`file not found: ${relative(rootDir, abs)}`);
   }
   if (fragment === null || fragment === '') return ok();

@@ -29,6 +29,7 @@ npx linkrot-patrol [dir] [options]
 linkrot-patrol docs --offline              # local links only
 linkrot-patrol site --social --base-url https://example.com
 linkrot-patrol . --format markdown --only-failures > report.md
+linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.svg -> public/favicon.svg
 ```
 
 ### Options
@@ -39,6 +40,7 @@ linkrot-patrol . --format markdown --only-failures > report.md
 | `--offline` | Skip external HTTP checks |
 | `--social` | Audit Open Graph / Twitter Card / favicon tags |
 | `--base-url <url>` | Site base URL for resolving social-card assets to local files |
+| `--public-dir <dir>` | Static asset directory (relative to `dir`) that is copied to the site root at build time, such as `public/` in Vite, Astro, or Next.js; repeatable. Local links and social-card assets missing at their direct location are looked up here (leading `./` or `/` stripped; `..` cannot escape it). Config key: `publicDir` (string or array) |
 | `--only-failures` | Hide `ok` entries from text/markdown output |
 | `--strict` | Treat warnings as failures |
 | `--timeout <ms>` | Per-request HTTP timeout (default: `10000`) |
