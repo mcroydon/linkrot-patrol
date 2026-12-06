@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
+import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
 import { checkLocalLinks, documentKind, parseHtml } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
@@ -37,7 +38,9 @@ Options:
   --only-failures                Hide ok entries from text/markdown output
   --strict                       Treat warnings as failures
   --timeout <ms>                 Per-request HTTP timeout (default: 10000)
-  --ignore <name>                File/directory name to skip (repeatable)
+  --ignore <pattern>             File/directory name, or path/glob relative to
+                                 [dir] (e.g. apps/story/index.html, docs/**),
+                                 to skip (repeatable)
   --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
   --sitemap                      Audit <dir>/sitemap.xml (local pages checked with --base-url)
   --config <path>                Config file (default: <dir>/.linkrotpatrol.json if present);
@@ -183,12 +186,12 @@ export class UsageError extends Error {}
 
 // Gather `{ file, line, target }` for every http(s) link in Markdown/HTML files.
 async function collectExternalRefs(rootDir, ignoreNames) {
-  const ignore = new Set(ignoreNames);
+  const isIgnored = createIgnoreMatcher(ignoreNames);
   const files = [];
   const walk = async (dir) => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (ignore.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
+      if (isIgnored(toPosixRelative(rootDir, full))) continue;
       if (entry.isDirectory()) await walk(full);
       else if (entry.isFile() && documentKind(full)) files.push(full);
     }
