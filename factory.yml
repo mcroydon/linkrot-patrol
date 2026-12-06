@@ -6,7 +6,7 @@ trust:
   allowed_associations: [OWNER, MEMBER, COLLABORATOR]
   issue_policy: authorized-only   # authorized-only | locked-only | labeled-by-authorized
   require_approver_match: true
-  deny_paths: [.github/workflows/**, factory.yml, AGENTS.md, .git/**]
+  deny_paths: [.github/workflows/**, factory.yml, AGENTS.md, ROADMAP.md, .git/**]
   scrub_host_env: true
 
 budgets:
@@ -52,7 +52,7 @@ gates:
   guardrails:
     plugin: policy
     max_diff_lines: 400
-    protected_paths: [.github/workflows/**, factory.yml, AGENTS.md]
+    protected_paths: [.github/workflows/**, factory.yml, AGENTS.md, ROADMAP.md]
 
 target:
   plugin: github-pr
@@ -106,3 +106,16 @@ post_merge_on_failure:
   action: open-issue
   labels: [regression, factory:ready]
   priority: high
+
+scout:
+  worker: coder
+  sources: [ROADMAP.md, README.md, .factory/events.jsonl]
+  mode: propose                      # Change to "auto" to file directly as factory:ready
+  proposal_labels: [factory:proposed]
+  max_open_proposals: 3
+  max_proposals_per_run: 2
+  cooldown_minutes: 60
+  on_idle: true                      # Runs automatically inside `ffimpl watch` when backlog is empty
+  instructions: >
+    Pick the highest-leverage next unchecked items from ROADMAP.md. Keep every issue
+    strictly zero-dependency, offline-testable inside Docker (--network none), and under 350 diff lines.
