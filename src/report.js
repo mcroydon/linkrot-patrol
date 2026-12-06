@@ -71,6 +71,32 @@ export function formatMarkdown(findings = [], { onlyFailures = false, title = 'L
   return out.join('\n') + '\n';
 }
 
+/**
+ * GitHub Actions workflow commands (`::error` / `::warning`) for broken and
+ * warning findings, followed by the summary line. Options: `title` (default
+ * 'Broken link'); `onlyFailures` is accepted for parity, since ok/skipped
+ * findings never produce annotations.
+ */
+export function formatGithub(findings = [], { title = 'Broken link' } = {}) {
+  const out = [];
+  for (const items of groupByFile(select(findings, true)).values()) {
+    for (const f of items) {
+      const level = f.status === 'broken' ? 'error' : 'warning';
+      const props = [`file=${escapeProperty(f.file ?? '(unknown)')}`];
+      if (Number.isInteger(f.line) && f.line >= 1) props.push(`line=${f.line}`);
+      props.push(`title=${escapeProperty(title)}`);
+      const message = f.reason ? `${f.target ?? ''}: ${f.reason}` : String(f.target ?? '');
+      out.push(`::${level} ${props.join(',')}::${escapeData(message)}`);
+    }
+  }
+  out.push(summaryLine(summarizeFindings(findings)));
+  return out.join('\n') + '\n';
+}
+
+// Workflow-command escaping (see @actions/core `escapeData` / `escapeProperty`).
+const escapeData = (s) => String(s ?? '').replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const escapeProperty = (s) => escapeData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
+
 function select(findings, onlyFailures) {
   return onlyFailures ? findings.filter((f) => PROBLEMS.has(f?.status)) : findings;
 }

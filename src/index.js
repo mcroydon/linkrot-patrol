@@ -5,5 +5,5 @@ export { checkLocalLinks, parseHtml, documentKind } from './local-check.js';
 export { checkExternalLinks } from './http-check.js';
 export { auditSocialCards, auditSocialCardHtml } from './social-card.js';
 export { parseSitemapXml, auditSitemap } from './sitemap.js';
-export { formatText, formatJson, formatMarkdown, summarizeFindings, hasFailures } from './report.js';
+export { formatText, formatJson, formatMarkdown, formatGithub, summarizeFindings, hasFailures } from './report.js';
 export { runCli, parseCliArgs, UsageError, USAGE } from './cli.js';

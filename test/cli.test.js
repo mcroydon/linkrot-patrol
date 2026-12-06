@@ -136,6 +136,15 @@ test('markdown format renders a table', async (t) => {
   assert.match(out, /\| ❌ broken \| `index\.md` \| 1 \| `missing\.md` \|/);
 });
 
+test('github format emits one ::error annotation per broken link', async (t) => {
+  const dir = await fixture(t, { 'index.md': '[gone](missing.md)\n' });
+  const { code, out } = await run([dir, '--offline', '--format', 'github']); // run() wraps runCli
+  assert.equal(code, 1);
+  const errors = out.split('\n').filter((l) => l.startsWith('::error file='));
+  assert.deepEqual(errors, ['::error file=index.md,line=1,title=Broken link::missing.md: file not found: missing.md']);
+  assert.match(out, /1 link checked: 0 ok, 1 broken/);
+});
+
 test('--social audits HTML; warnings only fail with --strict', async (t) => {
   // favicon.ico must exist: the local checker verifies <link href="/favicon.ico"> too.
   const dir = await fixture(t, { 'index.md': '# Home\n', 'page.html': HEAD(), 'favicon.ico': '' });
