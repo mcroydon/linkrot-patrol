@@ -28,7 +28,9 @@ repo:
   push_branch: true
 
 sandbox:
-  plugin: git-worktree
+  plugin: docker
+  image: node:26-alpine
+  network: none
   cleanup: true
 
 workers:
