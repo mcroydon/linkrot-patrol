@@ -183,3 +183,118 @@ test('external links are checked via fetchImpl unless --offline', async (t) => {
   assert.equal(offline.code, 0);
   assert.equal(calls.length, 0);
 });
+
+test('parseCliArgs records explicit flags and new options', () => {
+  const opts = parseCliArgs(['--format=json', '--strict', '--ignore-url', 'a.test', '--ignore-url=b.test',
+    '--sitemap', '--config', 'cfg.json', '--timeout', '5']);
+  assert.deepEqual([...opts.explicit].sort(), ['format', 'strict', 'timeoutMs']);
+  assert.deepEqual(opts.ignorePatterns, ['a.test', 'b.test']);
+  assert.equal(opts.sitemap, true);
+  assert.equal(opts.config, 'cfg.json');
+  const defaults = parseCliArgs([]);
+  assert.equal(defaults.explicit.size, 0);
+  assert.deepEqual(defaults.ignorePatterns, []);
+  assert.equal(defaults.sitemap, false);
+  assert.equal(defaults.config, undefined);
+  assert.throws(() => parseCliArgs(['--config', '']), UsageError);
+  assert.throws(() => parseCliArgs(['--config']), UsageError);
+});
+
+test('--help documents the new flags', async () => {
+  const { out } = await run(['--help']);
+  for (const flag of ['--config <path>', '--sitemap', '--ignore-url <pattern>']) assert.ok(out.includes(flag), flag);
+});
+
+test('default .linkrotpatrol.json in dir is loaded', async (t) => {
+  const dir = await fixture(t, {
+    '.linkrotpatrol.json': JSON.stringify({ offline: true, format: 'json', ignore: ['drafts'] }),
+    'index.md': '[ext](https://example.com/)\n',
+    'drafts/wip.md': '[x](nope.md)\n',
+  });
+  const { code, out } = await run([dir]); // fetchImpl throws, so offline must come from config
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(out).summary, { total: 0, ok: 0, broken: 0, warning: 0, skipped: 0 });
+});
+
+test('explicit CLI flags override config; unset flags take config values', async (t) => {
+  const dir = await fixture(t, {
+    '.linkrotpatrol.json': JSON.stringify({ offline: true, format: 'json', strict: true }),
+    'index.md': '[gone](missing.md)\n',
+  });
+  const viaConfig = await run([dir]);
+  assert.equal(viaConfig.code, 1);
+  assert.equal(JSON.parse(viaConfig.out).summary.broken, 1);
+  const viaFlag = await run([dir, '--format', 'text']);
+  assert.match(viaFlag.out, /BROKEN {2}missing\.md/);
+});
+
+test('--config loads an explicit path relative to cwd', async (t) => {
+  const dir = await fixture(t, {
+    'conf/custom.json': JSON.stringify({ offline: true, format: 'markdown' }),
+    '.linkrotpatrol.json': JSON.stringify({ format: 'json' }),
+    'site/index.md': '# hi\n',
+  });
+  const { code, out } = await run(['site', '--config', 'conf/custom.json'], { cwd: dir });
+  assert.equal(code, 0);
+  assert.match(out, /^## .*Link check report/);
+});
+
+test('invalid or missing config exits 2 with a clear message', async (t) => {
+  const cases = [
+    [{ '.linkrotpatrol.json': '{ nope' }, [], /invalid config: .*invalid JSON/],
+    [{ '.linkrotpatrol.json': '{"bogus": 1}' }, [], /invalid config: .*unknown option "bogus"/],
+    [{ '.linkrotpatrol.json': '{"strict": "yes"}' }, [], /invalid config: .*"strict" must be a boolean/],
+    [{ '.linkrotpatrol.json': '{"baseUrl": "ftp://x.test/"}' }, [], /invalid config: baseUrl must be an absolute http\(s\) URL/],
+    [{}, ['--config', 'absent.json'], /invalid config: .*config file not found/],
+  ];
+  for (const [files, extra, pattern] of cases) {
+    const dir = await fixture(t, { 'index.md': '# ok\n', ...files });
+    const { code, out, err } = await run([dir, '--offline', ...extra], { cwd: dir });
+    assert.equal(code, 2, String(pattern));
+    assert.equal(out, '');
+    assert.match(err, pattern);
+  }
+});
+
+test('--sitemap audits sitemap.xml and includes findings', async (t) => {
+  const sitemap = [
+    '<?xml version="1.0"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '<url><loc>https://example.com/</loc></url>',
+    '<url><loc>https://example.com/gone</loc></url>',
+    '</urlset>',
+  ].join('\n');
+  const dir = await fixture(t, { 'index.html': '<p>home</p>', 'sitemap.xml': sitemap });
+  const without = await run([dir, '--offline', '--base-url', 'https://example.com/']);
+  assert.equal(without.code, 0);
+  const { code, out } = await run([dir, '--offline', '--sitemap', '--format', 'json', '--base-url', 'https://example.com/']);
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.file, f.line, f.status, f.reason]), [
+    ['sitemap.xml', 3, 'ok', null],
+    ['sitemap.xml', 4, 'broken', 'local page not found: gone'],
+  ]);
+});
+
+test('--sitemap can be enabled from config and uses config baseUrl', async (t) => {
+  const dir = await fixture(t, {
+    '.linkrotpatrol.json': JSON.stringify({ offline: true, baseUrl: 'https://example.com/docs/' }),
+    'sitemap.xml': '<urlset><url><loc>https://example.com/docs/a</loc></url></urlset>',
+    'a.html': '',
+  });
+  const { code, out } = await run([dir, '--sitemap', '--format', 'json']);
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.target, f.status]), [['https://example.com/docs/a', 'ok']]);
+});
+
+test('--ignore-url combines with config ignorePatterns to skip external URLs', async (t) => {
+  const dir = await fixture(t, {
+    '.linkrotpatrol.json': JSON.stringify({ ignorePatterns: ['flaky.test'] }),
+    'index.md': '[a](https://flaky.test/x)\n[b](https://private.test/y)\n[c](https://example.com/z)\n',
+  });
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { status: 200, body: null }; };
+  const { code, out } = await run([dir, '--format', 'json', '--ignore-url', 'private.test'], { fetchImpl });
+  assert.equal(code, 0);
+  assert.deepEqual(calls, ['https://example.com/z']);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => f.status), ['skipped', 'skipped', 'ok']);
+});
