@@ -14,6 +14,8 @@ budgets:
   max_issues_per_run: 3
   max_stage_executions: 25
   max_cost_usd_per_run: 5.00
+  max_cost_usd_per_day: 10.00
+  max_consecutive_failures: 3
 
 backlog:
   plugin: github-issues
@@ -43,6 +45,10 @@ gates:
   unit-tests:
     plugin: shell
     command: npm test
+  holdouts:
+    plugin: holdout-suite
+    path: ../linkrot-patrol-holdouts
+    hidden_from_workers: true
   guardrails:
     plugin: policy
     max_diff_lines: 400
@@ -52,17 +58,51 @@ target:
   plugin: github-pr
   repo: mcroydon/linkrot-patrol
   base: main
-  draft: true
-  auto_merge: false
+  draft: false
+  auto_merge: true
+  merge_method: squash
 
 pipeline:
   - stage: code
     worker: coder
   - stage: verify
-    gates: [unit-tests, guardrails]
+    gates: [unit-tests, holdouts, guardrails]
     on_fail:
       goto: code
       max_retries: 3
       feedback: true
   - stage: open-pr
     target: default
+
+probes:
+  main-smoke:
+    plugin: local-health
+    target: default
+    command: node --test
+    on_failure:
+      action: open-issue
+      labels: [regression, factory:ready]
+      priority: high
+  self-audit:
+    plugin: local-health
+    target: default
+    command: node bin/linkrot-patrol.js . --offline --strict
+    on_failure:
+      action: open-issue
+      labels: [regression, factory:ready]
+      priority: medium
+
+post_merge:
+  - stage: verify-main
+    gate: unit-tests
+  - stage: holdout-check
+    gate: holdouts
+  - stage: smoke-probe
+    probe: main-smoke
+  - stage: self-audit-probe
+    probe: self-audit
+
+post_merge_on_failure:
+  action: open-issue
+  labels: [regression, factory:ready]
+  priority: high

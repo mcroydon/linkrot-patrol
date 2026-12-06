@@ -14,6 +14,6 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "@ffimpl/cli": "^0.1.1"
+    "@ffimpl/cli": "^0.1.8"
   }
 }
