@@ -10,20 +10,24 @@ import { checkExternalLinks } from './http-check.js';
 import { checkLocalLinks, documentKind, parseHtml } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
+import { formatSarif } from './sarif.js';
 import { auditSitemap } from './sitemap.js';
 import { auditSocialCards } from './social-card.js';
 
 const DEFAULT_IGNORE = ['node_modules', '.git'];
-const FORMATTERS = { text: formatText, json: formatJson, markdown: formatMarkdown, github: formatGithub };
+const FORMATTERS = {
+  text: formatText, json: formatJson, markdown: formatMarkdown, github: formatGithub, sarif: formatSarif,
+};
 
 export const USAGE = `Usage: linkrot-patrol [dir] [options]
 
 Check Markdown and HTML files under [dir] (default ".") for broken links.
 
 Options:
-  --format <text|json|markdown|github>
+  --format <text|json|markdown|github|sarif>
                                  Output format (default: text); github emits
-                                 GitHub Actions ::error/::warning annotations
+                                 GitHub Actions ::error/::warning annotations,
+                                 sarif emits a SARIF 2.1.0 log for code scanning
   --offline                      Skip external HTTP checks
   --social                       Audit Open Graph / Twitter Card / favicon tags
   --base-url <url>               Site base URL for resolving social-card assets
@@ -77,7 +81,7 @@ export function parseCliArgs(argv) {
   if (values.config !== undefined && values.config.trim() === '') throw new UsageError('--config requires a path');
   if (positionals.length > 1) throw new UsageError(`expected at most one directory, got ${positionals.length}`);
   if (!Object.hasOwn(FORMATTERS, values.format)) {
-    throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, or github)`);
+    throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, github, or sarif)`);
   }
   let timeoutMs;
   if (values.timeout !== undefined) {
