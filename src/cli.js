@@ -5,10 +5,12 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { checkLocalLinks, documentKind, parseHtml } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
+import { auditSitemap } from './sitemap.js';
 import { auditSocialCards } from './social-card.js';
 
 const DEFAULT_IGNORE = ['node_modules', '.git'];
@@ -27,10 +29,20 @@ Options:
   --strict                       Treat warnings as failures
   --timeout <ms>                 Per-request HTTP timeout (default: 10000)
   --ignore <name>                File/directory name to skip (repeatable)
+  --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
+  --sitemap                      Audit <dir>/sitemap.xml (local pages checked with --base-url)
+  --config <path>                Config file (default: <dir>/.linkrotpatrol.json if present);
+                                 explicit command-line flags override config values
   -h, --help                     Show this help
 
-Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage.
+Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage or config.
 `;
+
+// CLI flag name -> option key, for flags whose explicit use overrides config.
+const FLAG_KEYS = {
+  format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
+  'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs',
+};
 
 const OPTIONS = {
   format: { type: 'string', default: 'text' },
@@ -41,6 +53,9 @@ const OPTIONS = {
   strict: { type: 'boolean', default: false },
   timeout: { type: 'string' },
   ignore: { type: 'string', multiple: true, default: [] },
+  'ignore-url': { type: 'string', multiple: true, default: [] },
+  sitemap: { type: 'boolean', default: false },
+  config: { type: 'string' },
   help: { type: 'boolean', short: 'h', default: false },
 };
 
@@ -48,11 +63,16 @@ const OPTIONS = {
 export function parseCliArgs(argv) {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+    parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true, tokens: true });
   } catch (err) {
     throw new UsageError(err.message);
   }
-  const { values, positionals } = parsed;
+  const { values, positionals, tokens } = parsed;
+  const explicit = new Set();
+  for (const tok of tokens) {
+    if (tok.kind === 'option' && Object.hasOwn(FLAG_KEYS, tok.name)) explicit.add(FLAG_KEYS[tok.name]);
+  }
+  if (values.config !== undefined && values.config.trim() === '') throw new UsageError('--config requires a path');
   if (positionals.length > 1) throw new UsageError(`expected at most one directory, got ${positionals.length}`);
   if (!Object.hasOwn(FORMATTERS, values.format)) {
     throw new UsageError(`invalid --format "${values.format}" (expected text, json, or markdown)`);
@@ -65,11 +85,7 @@ export function parseCliArgs(argv) {
     }
   }
   const baseUrl = values['base-url'];
-  if (baseUrl !== undefined) {
-    let url;
-    try { url = new URL(baseUrl); } catch { url = null; }
-    if (!url || !/^https?:$/.test(url.protocol)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
-  }
+  if (baseUrl !== undefined && !isHttpUrl(baseUrl)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
   return {
     dir: positionals[0] ?? '.',
     format: values.format,
@@ -80,8 +96,18 @@ export function parseCliArgs(argv) {
     strict: values.strict,
     timeoutMs,
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
+    ignorePatterns: values['ignore-url'],
+    sitemap: values.sitemap,
+    config: values.config,
+    explicit,
     help: values.help,
   };
+}
+
+function isHttpUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  return /^https?:$/.test(url.protocol);
 }
 
 /**
@@ -103,20 +129,38 @@ export async function runCli(argv = [], io = {}) {
     stdout.write(USAGE);
     return 0;
   }
-  const root = path.resolve(io.cwd ?? process.cwd(), opts.dir);
+  const cwd = io.cwd ?? process.cwd();
+  const root = path.resolve(cwd, opts.dir);
   const info = await stat(root).catch(() => null);
   if (!info?.isDirectory()) {
     stderr.write(`linkrot-patrol: not a directory: ${opts.dir}\n`);
     return 2;
   }
 
+  try {
+    const fileConfig = await loadConfig(root, opts.config === undefined ? undefined : path.resolve(cwd, opts.config));
+    opts = mergeConfig(fileConfig, opts, opts.explicit);
+  } catch (err) {
+    stderr.write(`linkrot-patrol: invalid config: ${err.message}\n`);
+    return 2;
+  }
+  if (opts.baseUrl !== undefined && !isHttpUrl(opts.baseUrl)) {
+    stderr.write(`linkrot-patrol: invalid config: baseUrl must be an absolute http(s) URL, got "${opts.baseUrl}"\n`);
+    return 2;
+  }
+
   const findings = await checkLocalLinks(root, { ignore: opts.ignore });
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore);
-    findings.push(...await checkExternalLinks(refs, { timeoutMs: opts.timeoutMs, fetchImpl: io.fetchImpl }));
+    findings.push(...await checkExternalLinks(refs, {
+      timeoutMs: opts.timeoutMs, ignorePatterns: opts.ignorePatterns, fetchImpl: io.fetchImpl,
+    }));
   }
   if (opts.social) {
     findings.push(...await auditSocialCards(root, { ignore: opts.ignore, baseUrl: opts.baseUrl }));
+  }
+  if (opts.sitemap) {
+    findings.push(...await auditSitemap(root, { baseUrl: opts.baseUrl }));
   }
 
   stdout.write(FORMATTERS[opts.format](findings, { onlyFailures: opts.onlyFailures }));
