@@ -110,7 +110,7 @@ post_merge_on_failure:
 scout:
   worker: coder
   sources: [ROADMAP.md, README.md, .factory/events.jsonl]
-  mode: propose                      # Change to "auto" to file directly as factory:ready
+  mode: auto                      # Change to "auto" to file directly as factory:ready
   proposal_labels: [factory:proposed]
   max_open_proposals: 3
   max_proposals_per_run: 2
