@@ -31,6 +31,9 @@ Options:
   --offline                      Skip external HTTP checks
   --social                       Audit Open Graph / Twitter Card / favicon tags
   --base-url <url>               Site base URL for resolving social-card assets
+  --public-dir <dir>             Static asset directory copied to the site root
+                                 (e.g. Vite's public/), relative to [dir];
+                                 searched when a local path is missing (repeatable)
   --only-failures                Hide ok entries from text/markdown output
   --strict                       Treat warnings as failures
   --timeout <ms>                 Per-request HTTP timeout (default: 10000)
@@ -47,7 +50,7 @@ Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage
 // CLI flag name -> option key, for flags whose explicit use overrides config.
 const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
-  'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs',
+  'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
 };
 
 const OPTIONS = {
@@ -55,6 +58,7 @@ const OPTIONS = {
   offline: { type: 'boolean', default: false },
   social: { type: 'boolean', default: false },
   'base-url': { type: 'string' },
+  'public-dir': { type: 'string', multiple: true },
   'only-failures': { type: 'boolean', default: false },
   strict: { type: 'boolean', default: false },
   timeout: { type: 'string' },
@@ -79,6 +83,7 @@ export function parseCliArgs(argv) {
     if (tok.kind === 'option' && Object.hasOwn(FLAG_KEYS, tok.name)) explicit.add(FLAG_KEYS[tok.name]);
   }
   if (values.config !== undefined && values.config.trim() === '') throw new UsageError('--config requires a path');
+  if (values['public-dir']?.some((d) => d.trim() === '')) throw new UsageError('--public-dir requires a path');
   if (positionals.length > 1) throw new UsageError(`expected at most one directory, got ${positionals.length}`);
   if (!Object.hasOwn(FORMATTERS, values.format)) {
     throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, github, or sarif)`);
@@ -98,6 +103,7 @@ export function parseCliArgs(argv) {
     offline: values.offline,
     social: values.social,
     baseUrl,
+    publicDir: values['public-dir'],
     onlyFailures: values['only-failures'],
     strict: values.strict,
     timeoutMs,
@@ -155,7 +161,7 @@ export async function runCli(argv = [], io = {}) {
     return 2;
   }
 
-  const findings = await checkLocalLinks(root, { ignore: opts.ignore });
+  const findings = await checkLocalLinks(root, { ignore: opts.ignore, publicDir: opts.publicDir });
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore);
     findings.push(...await checkExternalLinks(refs, {
@@ -163,7 +169,7 @@ export async function runCli(argv = [], io = {}) {
     }));
   }
   if (opts.social) {
-    findings.push(...await auditSocialCards(root, { ignore: opts.ignore, baseUrl: opts.baseUrl }));
+    findings.push(...await auditSocialCards(root, { ignore: opts.ignore, baseUrl: opts.baseUrl, publicDir: opts.publicDir }));
   }
   if (opts.sitemap) {
     findings.push(...await auditSitemap(root, { baseUrl: opts.baseUrl }));

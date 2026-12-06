@@ -27,7 +27,18 @@ const FULL = {
   offline: false,
   format: 'json',
   onlyFailures: true,
+  publicDir: ['public', 'static'],
 };
+
+test('publicDir accepts a string or string[] and CLI --public-dir overrides it', () => {
+  assert.deepEqual(validateConfig({ publicDir: 'public' }), { publicDir: 'public' });
+  assert.deepEqual(validateConfig({ publicDir: ['public', 'static'] }), { publicDir: ['public', 'static'] });
+  for (const bad of ['', '  ', [''], [1], 3, null]) {
+    assert.throws(() => validateConfig({ publicDir: bad }), /"publicDir" must be a non-empty string or an array/);
+  }
+  assert.deepEqual(mergeConfig({ publicDir: 'public' }, { publicDir: undefined }).publicDir, 'public');
+  assert.deepEqual(mergeConfig({ publicDir: 'public' }, { publicDir: ['assets'] }, ['publicDir']).publicDir, ['assets']);
+});
 
 test('loadConfig returns {} when the default config file is absent', async (t) => {
   const dir = await fixture(t);

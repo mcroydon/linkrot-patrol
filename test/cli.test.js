@@ -324,3 +324,32 @@ test('--ignore-url combines with config ignorePatterns to skip external URLs', a
   assert.deepEqual(calls, ['https://example.com/z']);
   assert.deepEqual(JSON.parse(out).findings.map((f) => f.status), ['skipped', 'skipped', 'ok']);
 });
+
+test('parseCliArgs reads repeatable --public-dir and marks it explicit', () => {
+  const opts = parseCliArgs(['--public-dir', 'public', '--public-dir=static']);
+  assert.deepEqual(opts.publicDir, ['public', 'static']);
+  assert.ok(opts.explicit.has('publicDir'));
+  assert.equal(parseCliArgs([]).publicDir, undefined);
+  assert.throws(() => parseCliArgs(['--public-dir', '']), UsageError);
+  assert.throws(() => parseCliArgs(['--public-dir']), UsageError);
+});
+
+test('--public-dir (or config publicDir) resolves assets in local and social checks', async (t) => {
+  const dir = await fixture(t, {
+    'index.html': HEAD().replace('index.md', '/logo.svg'),
+    'public/logo.svg': '<svg/>',
+    'public/favicon.ico': 'ico',
+    'public/card.png': 'png',
+  });
+  const base = [dir, '--offline', '--social', '--base-url', 'https://example.com/', '--format', 'json'];
+  const without = await run(base);
+  assert.equal(without.code, 1);
+  assert.deepEqual(JSON.parse(without.out).findings.filter((f) => f.status === 'broken').map((f) => f.target),
+    ['/favicon.ico', '/logo.svg', 'https://example.com/card.png', '/favicon.ico']);
+  assert.equal((await run([...base, '--public-dir', 'public'])).code, 0);
+  await writeFile(path.join(dir, '.linkrotpatrol.json'), JSON.stringify({ publicDir: 'public' }));
+  assert.equal((await run(base)).code, 0);
+  assert.equal((await run([...base, '--public-dir', 'elsewhere'])).code, 1, 'explicit flag overrides config');
+  const { out } = await run(['--help']);
+  assert.ok(out.includes('--public-dir <dir>'));
+});

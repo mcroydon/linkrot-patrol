@@ -140,3 +140,26 @@ test('auditSocialCards walks HTML files, skipping node_modules and .git', async 
   ]);
   assert.equal((await auditSocialCards(dir, { ignore: [] })).filter((f) => f.file.startsWith('node_modules/')).length, 5);
 });
+
+test('publicDir resolves og:image and favicon assets from public directories', async (t) => {
+  const dir = await fixture(t, {
+    'index.html': GOOD_HEAD,
+    'public/img/card.png': 'png',
+    'assets/favicon.ico': 'ico',
+    'web/secret.png': 'outside web/public',
+  });
+  const opts = { baseUrl: 'https://example.com/' };
+  assert.equal((await auditSocialCards(dir, opts)).length, 2);
+  assert.deepEqual(await auditSocialCards(dir, { ...opts, publicDir: ['public', 'assets'] }), []);
+  assert.deepEqual((await auditSocialCards(dir, { ...opts, publicDir: 'public' })).map((f) => f.reason),
+    ['icon file not found: favicon.ico']);
+
+  // Relative hrefs on nested pages fall back to the href as written ('./' stripped).
+  const icon = (href) => lines('<head>', `<link rel="icon" href="${href}">`, '</head>');
+  const pageOpts = { file: 'blog/post.html', baseUrl: 'https://example.com/', rootDir: dir, publicDir: 'public' };
+  const onIconLine = (findings) => findings.filter((f) => f.line === 2).map((f) => f.reason);
+  assert.deepEqual(onIconLine(auditSocialCardHtml(icon('./img/card.png'), pageOpts)), []);
+  // `..` may not escape the public directory (web/secret.png sits beside web/public).
+  assert.deepEqual(onIconLine(auditSocialCardHtml(icon('../secret.png'), { ...pageOpts, file: 'post.html', publicDir: 'web/public' })),
+    ['icon file not found: secret.png']);
+});
