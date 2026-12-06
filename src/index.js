@@ -6,4 +6,5 @@ export { checkExternalLinks } from './http-check.js';
 export { auditSocialCards, auditSocialCardHtml } from './social-card.js';
 export { parseSitemapXml, auditSitemap } from './sitemap.js';
 export { formatText, formatJson, formatMarkdown, formatGithub, summarizeFindings, hasFailures } from './report.js';
+export { formatSarif } from './sarif.js';
 export { runCli, parseCliArgs, UsageError, USAGE } from './cli.js';

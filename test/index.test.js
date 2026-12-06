@@ -8,6 +8,7 @@ import * as httpCheck from '../src/http-check.js';
 import * as localCheck from '../src/local-check.js';
 import * as markdown from '../src/markdown.js';
 import * as report from '../src/report.js';
+import * as sarif from '../src/sarif.js';
 import * as sitemap from '../src/sitemap.js';
 import * as socialCard from '../src/social-card.js';
 
@@ -20,6 +21,7 @@ const EXPECTED = {
   auditSocialCards: socialCard, auditSocialCardHtml: socialCard,
   parseSitemapXml: sitemap, auditSitemap: sitemap,
   formatText: report, formatJson: report, formatMarkdown: report, formatGithub: report, summarizeFindings: report, hasFailures: report,
+  formatSarif: sarif,
   runCli: cli, parseCliArgs: cli, UsageError: cli, USAGE: cli,
 };
 

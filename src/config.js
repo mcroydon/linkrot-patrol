@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export const CONFIG_FILENAME = '.linkrotpatrol.json';
 
-const FORMATS = ['text', 'json', 'markdown', 'github'];
+const FORMATS = ['text', 'json', 'markdown', 'github', 'sarif'];
 const ARRAY_KEYS = ['ignore', 'ignorePatterns'];
 
 const isStringArray = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string');

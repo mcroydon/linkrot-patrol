@@ -102,7 +102,8 @@ function select(findings, onlyFailures) {
 }
 
 // Preserve first-appearance file order; sort each file's findings by line (stable).
-function groupByFile(findings) {
+// Exported for sibling reporters (sarif.js); not part of the public API.
+export function groupByFile(findings) {
   const groups = new Map();
   for (const f of findings) {
     const key = String(f.file ?? '(unknown)');

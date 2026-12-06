@@ -35,7 +35,7 @@ linkrot-patrol . --format markdown --only-failures > report.md
 
 | Flag | Description |
 | --- | --- |
-| `--format <text\|json\|markdown\|github>` | Output format (default: `text`) |
+| `--format <text\|json\|markdown\|github\|sarif>` | Output format (default: `text`) |
 | `--offline` | Skip external HTTP checks |
 | `--social` | Audit Open Graph / Twitter Card / favicon tags |
 | `--base-url <url>` | Site base URL for resolving social-card assets to local files |
@@ -67,6 +67,11 @@ Every finding has the shape `{ file, line, target, status, reason }`, where
   `warning` becomes `::warning ...` (`ok`/`skipped` findings are omitted),
   followed by the plain summary line. For example, in a workflow step:
   `npx linkrot-patrol docs --offline --format github`.
+- `sarif`: a SARIF 2.1.0 log for GitHub Code Scanning and other SARIF tools.
+  `broken` findings become `error` results (rule `linkrot/broken-link`) and
+  `warning` findings become `warning` results (rule `linkrot/link-warning`);
+  `ok`/`skipped` findings are omitted. File URIs are relative to `%SRCROOT%`.
+  For example: `npx linkrot-patrol . --offline --format sarif > linkrot.sarif`.
 
 ## Library usage (ESM)
 
@@ -92,7 +97,7 @@ Exports:
 | Local links | `checkLocalLinks`, `parseHtml`, `documentKind` |
 | External links | `checkExternalLinks` |
 | Social cards | `auditSocialCards`, `auditSocialCardHtml` |
-| Reports | `formatText`, `formatJson`, `formatMarkdown`, `formatGithub`, `summarizeFindings`, `hasFailures` |
+| Reports | `formatText`, `formatJson`, `formatMarkdown`, `formatGithub`, `formatSarif`, `summarizeFindings`, `hasFailures` |
 | CLI | `runCli(argv, io)` (resolves to an exit code, never calls `process.exit`), `parseCliArgs`, `UsageError`, `USAGE` |
 
 ## Development

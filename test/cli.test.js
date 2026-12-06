@@ -145,6 +145,23 @@ test('github format emits one ::error annotation per broken link', async (t) => 
   assert.match(out, /1 link checked: 0 ok, 1 broken/);
 });
 
+test('sarif format emits one error result for a broken link', async (t) => {
+  const dir = await fixture(t, { 'docs/a b.md': '# A\n\n[gone](missing.md)\n' });
+  const { code, out } = await run([dir, '--offline', '--format', 'sarif']);
+  assert.equal(code, 1);
+  const { version, runs } = JSON.parse(out);
+  assert.equal(version, '2.1.0');
+  assert.equal(runs[0].results.length, 1);
+  const [result] = runs[0].results;
+  assert.equal(result.level, 'error');
+  assert.equal(result.ruleId, 'linkrot/broken-link');
+  assert.match(result.message.text, /^missing\.md: file not found/);
+  assert.deepEqual(result.locations[0].physicalLocation, {
+    artifactLocation: { uri: 'docs/a%20b.md', uriBaseId: '%SRCROOT%' },
+    region: { startLine: 3 },
+  });
+});
+
 test('--social audits HTML; warnings only fail with --strict', async (t) => {
   // favicon.ico must exist: the local checker verifies <link href="/favicon.ico"> too.
   const dir = await fixture(t, { 'index.md': '# Home\n', 'page.html': HEAD(), 'favicon.ico': '' });
