@@ -4,6 +4,10 @@
   "description": "Markdown, static-site, and social-card link auditor.",
   "license": "MIT",
   "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
   "bin": {
     "linkrot-patrol": "bin/linkrot-patrol.js"
   },

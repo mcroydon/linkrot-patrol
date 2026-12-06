@@ -1,0 +1,100 @@
+# linkrot-patrol
+
+Markdown, static-site, and social-card link auditor. Zero runtime dependencies; requires Node.js 20+.
+
+- [CLI usage](#cli-usage)
+  - [Options](#options)
+  - [Exit codes](#exit-codes)
+  - [Output formats](#output-formats)
+- [Library usage (ESM)](#library-usage-esm)
+- [Development](#development)
+
+## What it checks
+
+- **Local links** in Markdown and HTML files: relative paths, images and assets,
+  and `#anchor` fragments (GitHub-style heading slugs plus HTML `id` / `<a name>`).
+- **External links** (`http://` / `https://`) via the built-in `fetch`, with
+  de-duplication, bounded concurrency, timeouts, and retries.
+- **Social cards** (opt-in): Open Graph, Twitter Card, canonical, and favicon tags in HTML pages.
+
+## CLI usage
+
+```sh
+npx linkrot-patrol [dir] [options]
+```
+
+`dir` defaults to the current directory. Examples:
+
+```sh
+linkrot-patrol docs --offline              # local links only
+linkrot-patrol site --social --base-url https://example.com
+linkrot-patrol . --format markdown --only-failures > report.md
+```
+
+### Options
+
+| Flag | Description |
+| --- | --- |
+| `--format <text\|json\|markdown>` | Output format (default: `text`) |
+| `--offline` | Skip external HTTP checks |
+| `--social` | Audit Open Graph / Twitter Card / favicon tags |
+| `--base-url <url>` | Site base URL for resolving social-card assets to local files |
+| `--only-failures` | Hide `ok` entries from text/markdown output |
+| `--strict` | Treat warnings as failures |
+| `--timeout <ms>` | Per-request HTTP timeout (default: `10000`) |
+| `--ignore <name>` | File/directory name to skip; repeatable (`node_modules` and `.git` are always skipped) |
+| `-h`, `--help` | Show help |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No broken links |
+| `1` | Broken links found (or warnings, with `--strict`) |
+| `2` | Invalid usage: unknown flag, bad option value, or `dir` is not a directory |
+
+### Output formats
+
+Every finding has the shape `{ file, line, target, status, reason }`, where
+`status` is `ok`, `broken`, `warning`, or `skipped` (could not be verified).
+
+- `text` (default): findings grouped by file, followed by a summary line.
+- `json`: `{ "summary": { total, ok, broken, warning, skipped }, "findings": [...] }`.
+- `markdown`: a GitHub-flavored table, suitable for PR comments.
+
+## Library usage (ESM)
+
+The package is ESM-only; the entrypoint is [`src/index.js`](src/index.js).
+
+```js
+import { checkLocalLinks, checkExternalLinks, formatText, hasFailures } from 'linkrot-patrol';
+
+const findings = await checkLocalLinks('docs', { ignore: ['node_modules', '.git', 'drafts'] });
+findings.push(...await checkExternalLinks(
+  [{ file: 'README.md', line: 1, target: 'https://example.com/' }],
+  { timeoutMs: 5000 },
+));
+process.stdout.write(formatText(findings, { onlyFailures: true }));
+process.exitCode = hasFailures(findings, { strict: true }) ? 1 : 0;
+```
+
+Exports:
+
+| Module | Exports |
+| --- | --- |
+| Markdown parsing | `parseMarkdown`, `extractLinks`, `extractHeadings`, `slugify`, `createSlugger` |
+| Local links | `checkLocalLinks`, `parseHtml`, `documentKind` |
+| External links | `checkExternalLinks` |
+| Social cards | `auditSocialCards`, `auditSocialCardHtml` |
+| Reports | `formatText`, `formatJson`, `formatMarkdown`, `summarizeFindings`, `hasFailures` |
+| CLI | `runCli(argv, io)` (resolves to an exit code, never calls `process.exit`), `parseCliArgs`, `UsageError`, `USAGE` |
+
+## Development
+
+```sh
+npm test
+node bin/linkrot-patrol.js . --offline --strict
+```
+
+The CLI wrapper lives in [`bin/linkrot-patrol.js`](bin/linkrot-patrol.js); contributor
+guidelines are in [AGENTS.md](AGENTS.md).

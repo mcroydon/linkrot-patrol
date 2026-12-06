@@ -1,0 +1,8 @@
+// Public library entrypoint for `linkrot-patrol` (`import ... from 'linkrot-patrol'`).
+
+export { parseMarkdown, extractLinks, extractHeadings, slugify, createSlugger } from './markdown.js';
+export { checkLocalLinks, parseHtml, documentKind } from './local-check.js';
+export { checkExternalLinks } from './http-check.js';
+export { auditSocialCards, auditSocialCardHtml } from './social-card.js';
+export { formatText, formatJson, formatMarkdown, summarizeFindings, hasFailures } from './report.js';
+export { runCli, parseCliArgs, UsageError, USAGE } from './cli.js';
