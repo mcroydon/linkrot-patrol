@@ -9,19 +9,21 @@ import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { checkLocalLinks, documentKind, parseHtml } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
-import { formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
+import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
 import { auditSitemap } from './sitemap.js';
 import { auditSocialCards } from './social-card.js';
 
 const DEFAULT_IGNORE = ['node_modules', '.git'];
-const FORMATTERS = { text: formatText, json: formatJson, markdown: formatMarkdown };
+const FORMATTERS = { text: formatText, json: formatJson, markdown: formatMarkdown, github: formatGithub };
 
 export const USAGE = `Usage: linkrot-patrol [dir] [options]
 
 Check Markdown and HTML files under [dir] (default ".") for broken links.
 
 Options:
-  --format <text|json|markdown>  Output format (default: text)
+  --format <text|json|markdown|github>
+                                 Output format (default: text); github emits
+                                 GitHub Actions ::error/::warning annotations
   --offline                      Skip external HTTP checks
   --social                       Audit Open Graph / Twitter Card / favicon tags
   --base-url <url>               Site base URL for resolving social-card assets
@@ -75,7 +77,7 @@ export function parseCliArgs(argv) {
   if (values.config !== undefined && values.config.trim() === '') throw new UsageError('--config requires a path');
   if (positionals.length > 1) throw new UsageError(`expected at most one directory, got ${positionals.length}`);
   if (!Object.hasOwn(FORMATTERS, values.format)) {
-    throw new UsageError(`invalid --format "${values.format}" (expected text, json, or markdown)`);
+    throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, or github)`);
   }
   let timeoutMs;
   if (values.timeout !== undefined) {

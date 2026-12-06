@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatJson, formatMarkdown, formatText, hasFailures, summarizeFindings } from '../src/report.js';
+import {
+  formatGithub, formatJson, formatMarkdown, formatText, hasFailures, summarizeFindings,
+} from '../src/report.js';
 
 const lines = (...l) => l.join('\n') + '\n';
 const FINDINGS = [
@@ -124,4 +126,47 @@ test('formatMarkdown escapes pipes, backticks, markup, and newlines', () => {
   const row = out.trimEnd().split('\n').at(-1);
   assert.equal(row, '| ❌ broken | `a\\|b.md` | 4 | ``x`y\\|z`` | bad \\| \\<b\\>\\*thing\\*\\</b\\> next |');
   assert.match(formatMarkdown([{ file: 'f', line: 1, target: '`x`', status: 'ok' }]), /\| `` `x` `` \|/);
+});
+
+test('formatGithub emits ::error/::warning annotations then the summary line', () => {
+  assert.equal(formatGithub(FINDINGS), lines(
+    '::error file=b.md,line=10,title=Broken link::x.md: file not found: x.md',
+    '::warning file=a.md,line=7,title=Broken link::https://e.com: redirected',
+    '5 links checked: 2 ok, 1 broken, 1 warning, 1 skipped',
+  ));
+  assert.equal(formatGithub(FINDINGS, { onlyFailures: true }), formatGithub(FINDINGS));
+});
+
+test('formatGithub emits no annotations for ok and skipped findings', () => {
+  const out = formatGithub([
+    { file: 'a.md', line: 1, target: 'b.md', status: 'ok', reason: null },
+    { file: 'a.md', line: 2, target: 'dir/#x', status: 'skipped', reason: 'cannot verify' },
+  ]);
+  assert.equal(out, lines('2 links checked: 1 ok, 0 broken, 0 warnings, 1 skipped'));
+});
+
+test('formatGithub omits line= unless line is a finite integer >= 1', () => {
+  for (const line of [undefined, null, 0, -3, 1.5, NaN, Infinity, '4']) {
+    const [first] = formatGithub([{ file: 'a.md', line, target: 'x', status: 'broken', reason: 'gone' }]).split('\n');
+    assert.equal(first, '::error file=a.md,title=Broken link::x: gone', String(line));
+  }
+  assert.match(formatGithub([{ file: 'a.md', line: 1, target: 'x', status: 'broken', reason: 'r' }]), /,line=1,/);
+});
+
+test('formatGithub escapes %, CR/LF, ":" and "," per the workflow-command spec', () => {
+  const finding = { file: 'a,b:c%.md\r\n', line: 2, target: 'x%y', status: 'warning', reason: 'one\r\ntwo: a,b' };
+  const [first] = formatGithub([finding], { title: 'T: a,b%\n' }).split('\n');
+  assert.equal(first, '::warning file=a%2Cb%3Ac%25.md%0D%0A,line=2,title=T%3A a%2Cb%25%0A::x%25y: one%0D%0Atwo: a,b');
+});
+
+test('formatGithub orders by first-appearance file, then line', () => {
+  const f = (file, line) => ({ file, line, target: `${file}#${line}`, status: 'broken', reason: 'r' });
+  const out = formatGithub([f('z.md', 9), f('a.md', 5), f('z.md', 1), f('a.md', 2), f('m.md', 3)]);
+  const order = out.split('\n').filter((l) => l.startsWith('::')).map((l) => l.match(/::([^:]+): r$/)[1]);
+  assert.deepEqual(order, ['z.md#1', 'z.md#9', 'a.md#2', 'a.md#5', 'm.md#3']);
+});
+
+test('formatGithub with no findings prints only the summary line', () => {
+  assert.equal(formatGithub([]), lines('0 links checked: 0 ok, 0 broken, 0 warnings, 0 skipped'));
+  assert.equal(formatGithub(), formatGithub([]));
 });

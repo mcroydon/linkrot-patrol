@@ -35,7 +35,7 @@ linkrot-patrol . --format markdown --only-failures > report.md
 
 | Flag | Description |
 | --- | --- |
-| `--format <text\|json\|markdown>` | Output format (default: `text`) |
+| `--format <text\|json\|markdown\|github>` | Output format (default: `text`) |
 | `--offline` | Skip external HTTP checks |
 | `--social` | Audit Open Graph / Twitter Card / favicon tags |
 | `--base-url <url>` | Site base URL for resolving social-card assets to local files |
@@ -61,6 +61,12 @@ Every finding has the shape `{ file, line, target, status, reason }`, where
 - `text` (default): findings grouped by file, followed by a summary line.
 - `json`: `{ "summary": { total, ok, broken, warning, skipped }, "findings": [...] }`.
 - `markdown`: a GitHub-flavored table, suitable for PR comments.
+- `github`: GitHub Actions workflow commands, so broken links show up inline on
+  PR diffs. Each `broken` finding becomes
+  `::error file=<file>,line=<line>,title=Broken link::<target>: <reason>` and each
+  `warning` becomes `::warning ...` (`ok`/`skipped` findings are omitted),
+  followed by the plain summary line. For example, in a workflow step:
+  `npx linkrot-patrol docs --offline --format github`.
 
 ## Library usage (ESM)
 
@@ -86,7 +92,7 @@ Exports:
 | Local links | `checkLocalLinks`, `parseHtml`, `documentKind` |
 | External links | `checkExternalLinks` |
 | Social cards | `auditSocialCards`, `auditSocialCardHtml` |
-| Reports | `formatText`, `formatJson`, `formatMarkdown`, `summarizeFindings`, `hasFailures` |
+| Reports | `formatText`, `formatJson`, `formatMarkdown`, `formatGithub`, `summarizeFindings`, `hasFailures` |
 | CLI | `runCli(argv, io)` (resolves to an exit code, never calls `process.exit`), `parseCliArgs`, `UsageError`, `USAGE` |
 
 ## Development

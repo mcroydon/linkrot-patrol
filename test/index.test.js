@@ -19,7 +19,7 @@ const EXPECTED = {
   checkExternalLinks: httpCheck,
   auditSocialCards: socialCard, auditSocialCardHtml: socialCard,
   parseSitemapXml: sitemap, auditSitemap: sitemap,
-  formatText: report, formatJson: report, formatMarkdown: report, summarizeFindings: report, hasFailures: report,
+  formatText: report, formatJson: report, formatMarkdown: report, formatGithub: report, summarizeFindings: report, hasFailures: report,
   runCli: cli, parseCliArgs: cli, UsageError: cli, USAGE: cli,
 };
 

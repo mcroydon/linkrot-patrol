@@ -105,6 +105,10 @@ test('validateConfig rejects invalid field types with the key name', () => {
   }
 });
 
+test('validateConfig accepts format "github"', () => {
+  assert.deepEqual(validateConfig({ format: 'github' }), { format: 'github' });
+});
+
 test('validateConfig copies arrays so callers cannot mutate the input', () => {
   const input = { ignore: ['a'] };
   const out = validateConfig(input);
