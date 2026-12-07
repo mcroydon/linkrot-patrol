@@ -10,6 +10,7 @@ import { parseMarkdown } from './markdown.js';
 
 const MARKDOWN_EXT = new Set(['.md', '.markdown', '.mdown', '.mkd']);
 const HTML_EXT = new Set(['.html', '.htm', '.xhtml']);
+const CSS_EXT = new Set(['.css']);
 const DIRECTORY_INDEXES = ['index.html', 'index.htm', 'index.md', 'README.md'];
 const DEFAULT_IGNORE = ['node_modules', '.git'];
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -18,14 +19,17 @@ const ATTR = /([^\s"'=<>\/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?
 const LINK_ATTRS = new Set(['href', 'src', 'srcset', 'poster']);
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-/** 'markdown' | 'html' | null, based on the file extension. */
+/** 'markdown' | 'html' | 'css' | null, based on the file extension. */
 export function documentKind(file) {
   const ext = path.extname(file).toLowerCase();
-  return MARKDOWN_EXT.has(ext) ? 'markdown' : HTML_EXT.has(ext) ? 'html' : null;
+  if (MARKDOWN_EXT.has(ext)) return 'markdown';
+  if (HTML_EXT.has(ext)) return 'html';
+  return CSS_EXT.has(ext) ? 'css' : null;
 }
 
 /**
- * Check every Markdown/HTML file under `root`.
+ * Check every Markdown/HTML/CSS file under `root`. CSS `url(...)` / `@import`
+ * targets in standalone stylesheets resolve relative to the stylesheet itself.
  * Options: `ignore` (basenames, or root-relative paths/globs such as
  * `apps/story/index.html` or `docs/**` — see ignore.js; default node_modules/.git),
  * `extensions` (fallback extensions for extension-less links, e.g. ['.html']),
@@ -72,16 +76,7 @@ export function parseHtml(source) {
         }
         return open + blank(body) + close;
       });
-  const lineStarts = [0];
-  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
-  const position = (offset) => {
-    let lo = 0, hi = lineStarts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStarts[mid] <= offset) lo = mid; else hi = mid - 1;
-    }
-    return { line: lo + 1, column: offset - lineStarts[lo] + 1 };
-  };
+  const position = positionFinder(text);
   const found = styleRefs.slice(), ids = new Set();
   let base = null;
   for (const tag of text.matchAll(TAG)) {
@@ -113,6 +108,30 @@ export function parseHtml(source) {
   }
   const refs = found.sort((a, b) => a.offset - b.offset).map(({ target, offset }) => ({ target, ...position(offset) }));
   return { refs, ids, base: base || null };
+}
+
+/**
+ * Extract `url(...)` / `@import` references from a standalone CSS stylesheet,
+ * as `{ target, line, column }` (1-based) in source order.
+ */
+export function parseCss(source) {
+  const text = String(source ?? '');
+  const position = positionFinder(text);
+  return cssRefs(text, (s) => s).map(({ target, offset }) => ({ target, ...position(offset) }));
+}
+
+/** Returns a function mapping a character offset in `text` to a 1-based `{ line, column }`. */
+function positionFinder(text) {
+  const lineStarts = [0];
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
+  return (offset) => {
+    let lo = 0, hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= offset) lo = mid; else hi = mid - 1;
+    }
+    return { line: lo + 1, column: offset - lineStarts[lo] + 1 };
+  };
 }
 
 const CSS_REF = /(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
@@ -191,6 +210,8 @@ async function loadDocument(abs) {
   const kind = documentKind(abs);
   const source = await readFile(abs, 'utf8').catch(() => null);
   if (source === null) return { kind, refs: [], anchors: new Set(), unreadable: true };
+  // Inline ignore directives are HTML comments, so they do not apply to CSS.
+  if (kind === 'css') return { kind, refs: parseCss(source), anchors: new Set(), base: null };
   if (kind === 'html') {
     const { refs, ids, base } = parseHtml(source);
     return { kind, refs: withoutIgnored(refs, source, kind), anchors: ids, base };
@@ -261,7 +282,7 @@ async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load,
   const docFile = resolved.directory ? resolved.index : resolved.file;
   if (!docFile) return skipped('cannot verify anchor in a directory without an index document');
   const kind = documentKind(docFile);
-  if (!kind) return skipped(`anchors are not verified in ${path.extname(docFile) || 'extension-less'} files`);
+  if (!kind || kind === 'css') return skipped(`anchors are not verified in ${path.extname(docFile) || 'extension-less'} files`);
   const doc = await load(docFile);
   if (doc.unreadable) return skipped(`could not read ${relative(rootDir, docFile)}`);
   const decodedFragment = safeDecode(fragment);
