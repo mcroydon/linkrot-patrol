@@ -48,11 +48,13 @@ export async function checkLocalLinks(root, options = {}) {
   const files = await expandTargets(rootDir, options.files ?? [rootDir], { ignore: options.ignore });
   const cache = new Map();
   const load = (abs) => cache.get(abs) ?? cache.set(abs, loadDocument(abs)).get(abs);
+  // `_readdir` is an internal test hook (not a user-facing option).
+  const listDir = createDirLister(options._readdir ?? readdir);
   const findings = [];
   for (const abs of files) {
     const doc = await load(abs);
     for (const ref of doc.refs) {
-      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, publicDirs, base: doc.base });
+      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, listDir, publicDirs, base: doc.base });
       if (result) findings.push({ file: relative(rootDir, abs), line: ref.line, target: ref.target, ...result });
     }
     // Markdown reference links whose label has no definition (no network needed).
@@ -261,7 +263,7 @@ export function publicCandidates(publicDirs, target) {
 }
 
 // `base` is the HTML document's `<base href>` (null for Markdown or when absent).
-async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, publicDirs = [], base = null }) {
+async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, listDir, publicDirs = [], base = null }) {
   const raw = rawTarget.trim();
   if (!raw || SCHEME.test(raw) || raw.startsWith('//')) return null;
   // Relative refs under an external base are external URLs (see resolveAgainstBase).
@@ -278,12 +280,25 @@ async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load,
   } else {
     const decoded = safeDecode(pathPart);
     const abs = decoded.startsWith('/') ? path.join(rootDir, decoded) : path.resolve(baseDir ?? path.dirname(sourceAbs), decoded);
-    resolved = await resolveFile(abs, extensions, decoded.endsWith('/'));
-    for (const candidate of resolved ? [] : publicCandidates(publicDirs, decoded)) {
-      resolved = await resolveFile(candidate, extensions, decoded.endsWith('/'));
-      if (resolved) break;
+    const trailingSlash = decoded.endsWith('/');
+    // [path as written, directory below which segment case is verified]
+    const tries = [[abs, rootDir], ...publicCandidates(publicDirs, decoded)
+      .map((c) => [c, publicDirs.find((d) => isInside(path.relative(d, c)))])];
+    let written, under;
+    for (const [candidate, dir] of tries) {
+      resolved = await resolveFile(candidate, extensions, trailingSlash);
+      if (resolved) { [written, under] = [candidate, dir]; break; }
     }
-    if (!resolved) return broken(`file not found: ${relative(rootDir, abs)}`);
+    if (!resolved) {
+      for (const [candidate, dir] of tries) {
+        const hint = await suggestCase(candidate, dir, extensions, trailingSlash, listDir);
+        if (hint) return broken(`file not found: ${relative(rootDir, abs)} (did you mean ${relative(rootDir, hint)}?)`);
+      }
+      return broken(`file not found: ${relative(rootDir, abs)}`);
+    }
+    // Case-insensitive filesystems (macOS, Windows) resolve wrong-case paths that 404 on production hosts.
+    const actual = await realCase(resolved.file, under, listDir);
+    if (actual) return broken(`case mismatch: link uses ${relative(rootDir, written)} but file is ${relative(rootDir, actual)}`);
   }
   if (fragment === null || fragment === '') return ok();
 
@@ -315,6 +330,67 @@ async function resolveFile(abs, extensions, trailingSlash) {
   return null;
 }
 
+/**
+ * Memoized directory lister: each directory is read at most once. Resolves to
+ * the entry names, or null when the directory cannot be read.
+ */
+export function createDirLister(readdirFn = readdir) {
+  const memo = new Map();
+  const read = (dir) => Promise.resolve().then(() => readdirFn(dir)).then((names) => names.map(String), () => null);
+  return (dir) => memo.get(dir) ?? memo.set(dir, read(dir)).get(dir);
+}
+
+/** The entry in `names` equal to `seg`, else its sole case-insensitive match, else null. */
+function pickCase(names, seg) {
+  if (!names) return null;
+  if (names.includes(seg)) return seg;
+  const folded = names.filter((n) => n.toLowerCase() === seg.toLowerCase());
+  return folded.length === 1 ? folded[0] : null;
+}
+
+/**
+ * Real on-disk spelling of the existing path `abs`, when some segment below
+ * `base` matches its directory entry only case-insensitively; otherwise null.
+ */
+async function realCase(abs, base, listDir) {
+  const rel = path.relative(base, abs);
+  if (!isInside(rel)) return null;
+  let real = base, changed = false;
+  for (const seg of rel.split(path.sep)) {
+    const name = pickCase(await listDir(real), seg);
+    if (!name) return null;
+    changed ||= name !== seg;
+    real = path.join(real, name);
+  }
+  return changed ? real : null;
+}
+
+/**
+ * For an unresolved `abs`, the single file or directory below `base` that it
+ * matches case-insensitively (with extension fallback), or null.
+ */
+async function suggestCase(abs, base, extensions, trailingSlash, listDir) {
+  const rel = path.relative(base, abs);
+  if (!isInside(rel)) return null;
+  const segs = rel.split(path.sep);
+  const last = segs.pop().toLowerCase();
+  let dir = base;
+  for (const seg of segs) {
+    const name = pickCase(await listDir(dir), seg);
+    if (!name) return null;
+    dir = path.join(dir, name);
+  }
+  const wanted = new Set([last, ...(trailingSlash ? [] : extensions.map((ext) => (last + ext).toLowerCase()))]);
+  const hits = [];
+  for (const name of (await listDir(dir)) ?? []) {
+    if (!wanted.has(name.toLowerCase())) continue;
+    const info = await statOrNull(path.join(dir, name));
+    if (info?.isDirectory() || (info?.isFile() && !trailingSlash)) hits.push(path.join(dir, name));
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+const isInside = (rel) => rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 const statOrNull = (p) => stat(p).catch(() => null);
 const ok = () => ({ status: 'ok', reason: null });
 const broken = (reason) => ({ status: 'broken', reason });

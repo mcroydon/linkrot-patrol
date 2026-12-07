@@ -19,6 +19,8 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   also honor `<base href>`: a base starting with `/` resolves against the site root,
   any other relative base resolves against the page's own directory, and with an
   absolute `http(s)` base, relative refs are checked as external URLs.
+  Local paths are matched case-sensitively, like production web hosts, so
+  `./Docs/Guide.md` pointing at `docs/guide.md` is broken even on macOS/Windows.
 - **Standalone `.css` stylesheets**: `url(...)` and `@import` references resolve
   relative to the stylesheet's own directory (root-relative `/...` refs resolve
   against the site root, then `--public-dir`). Comments and `data:` URIs are skipped.

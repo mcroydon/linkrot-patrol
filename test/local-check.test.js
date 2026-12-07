@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -446,4 +446,75 @@ test('.css files under node_modules or --ignore paths are not scanned', async (t
   assert.deepEqual(brief(await checkLocalLinks(dir, { ignore: ['node_modules', '.git', 'vendor/**'] })), [
     ['site/main.css', 1, 'gone.png', 'broken'],
   ]);
+});
+
+const caseHint = (reason, actual) => reason.includes(`did you mean ${actual}`) || reason.includes('case mismatch');
+const findingFor = (findings, target) => findings.find((f) => f.target === target);
+
+async function caseSensitiveFs(t) {
+  const dir = await fixture(t, { probe: '' });
+  return stat(path.join(dir, 'PROBE')).then(() => false, () => true);
+}
+
+test('local links differing only in letter case are broken with a hint, exact case stays ok', async (t) => {
+  const dir = await fixture(t, {
+    'README.md': lines(
+      '[a](./Docs/Guide.md) [b](./docs/guide.md) [c](./docs/Guide) [d](./DOCS/)',
+      '![logo](/Logo.svg)',
+    ),
+    'docs/guide.md': '# Guide\n',
+    'docs/index.md': '# Docs\n',
+    'public/logo.svg': '<svg/>',
+  });
+  const findings = await checkLocalLinks(dir, { extensions: ['.md'], publicDir: 'public' });
+  const a = findingFor(findings, './Docs/Guide.md');
+  assert.equal(a.status, 'broken');
+  assert.ok(caseHint(a.reason, 'docs/guide.md'), a.reason);
+  assert.deepEqual(findingFor(findings, './docs/guide.md'), {
+    file: 'README.md', line: 1, target: './docs/guide.md', status: 'ok', reason: null,
+  });
+  const c = findingFor(findings, './docs/Guide');
+  assert.equal(c.status, 'broken');
+  assert.ok(caseHint(c.reason, 'docs/guide.md'), c.reason);
+  const d = findingFor(findings, './DOCS/');
+  assert.equal(d.status, 'broken');
+  assert.ok(caseHint(d.reason, 'docs'), d.reason);
+  const logo = findingFor(findings, '/Logo.svg');
+  assert.equal(logo.status, 'broken');
+  assert.ok(caseHint(logo.reason, 'public/logo.svg'), logo.reason);
+  if (await caseSensitiveFs(t)) {
+    assert.equal(a.reason, 'file not found: Docs/Guide.md (did you mean docs/guide.md?)');
+    assert.equal(c.reason, 'file not found: docs/Guide (did you mean docs/guide.md?)');
+    assert.equal(logo.reason, 'file not found: Logo.svg (did you mean public/logo.svg?)');
+  } else {
+    assert.equal(a.reason, 'case mismatch: link uses Docs/Guide.md but file is docs/guide.md');
+    assert.equal(c.reason, 'case mismatch: link uses docs/Guide but file is docs/guide.md');
+    assert.equal(logo.reason, 'case mismatch: link uses public/Logo.svg but file is public/logo.svg');
+  }
+});
+
+test('ambiguous case-insensitive matches get no suggestion', async (t) => {
+  if (!(await caseSensitiveFs(t))) return t.skip('filesystem is case-insensitive');
+  const dir = await fixture(t, {
+    'README.md': '[x](./docs/guide.md) [y](./docs/Missing.md)',
+    'docs/Guide.md': '', 'docs/GUIDE.md': '',
+  });
+  assert.deepEqual((await checkLocalLinks(dir)).map((f) => f.reason), [
+    'file not found: docs/guide.md',
+    'file not found: docs/Missing.md',
+  ]);
+});
+
+test('directory listings are read at most once per directory across many links', async (t) => {
+  const files = { 'docs/guide.md': '# Guide\n', 'docs/sub/page.md': '# Page\n' };
+  for (let i = 0; i < 5; i++) {
+    files[`docs/sub/p${i}.md`] = '[g](../guide.md) [G](../Guide.md) [p](./page.md) [P](./PAGE.md) [n](./nope.md)';
+  }
+  const dir = await fixture(t, files);
+  const calls = new Map();
+  const counting = (d) => { calls.set(d, (calls.get(d) ?? 0) + 1); return readdir(d); };
+  const findings = await checkLocalLinks(dir, { _readdir: counting });
+  assert.equal(findings.filter((f) => f.status === 'broken').length, 15);
+  assert.ok(calls.size >= 3, [...calls.keys()].join(', '));
+  for (const [d, n] of calls) assert.equal(n, 1, `${d} read ${n} times`);
 });
