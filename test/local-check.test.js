@@ -21,6 +21,17 @@ async function fixture(t, files) {
   return dir;
 }
 
+test('undefined Markdown reference labels are broken findings, suppressible by ignore directives', async (t) => {
+  const dir = await fixture(t, {
+    'a.md': lines('# A', '', 'See [docs][missing-label].'),
+    'b.md': lines('# B', '', '<!-- linkrot-ignore-next-line -->', 'See [docs][missing-label].'),
+  });
+  assert.deepEqual(await checkLocalLinks(dir), [{
+    file: 'a.md', line: 3, target: '[missing-label]', status: 'broken',
+    reason: 'undefined reference label "missing-label"',
+  }]);
+});
+
 test('relative file paths and images resolve against the source directory', async (t) => {
   const dir = await fixture(t, {
     'README.md': lines(

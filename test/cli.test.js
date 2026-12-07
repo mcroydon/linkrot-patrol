@@ -170,6 +170,16 @@ test('a single .css file target is accepted and its broken url() exits 1', async
   assert.match(json.out, /"file":\s*"style\.css"/);
 });
 
+test('--offline still reports undefined Markdown reference labels', async (t) => {
+  const dir = await fixture(t, { 'doc.md': '# Doc\n\nRead [the guide][gude].\n\n[guide]: guide.md\n' });
+  const { code, out, err } = await run([dir, '--offline', '--format', 'json']);
+  assert.equal(code, 1);
+  assert.equal(err, '');
+  assert.deepEqual(JSON.parse(out).findings, [{
+    file: 'doc.md', line: 3, target: '[gude]', status: 'broken', reason: 'undefined reference label "gude"',
+  }]);
+});
+
 test('external http(s) url() refs in .css files are checked online', async (t) => {
   const dir = await fixture(t, {
     'site/main.css': '@font-face { src: url(https://cdn.example/x.woff2); }\n.a { background: url(//cdn.example/y.png); }\n',

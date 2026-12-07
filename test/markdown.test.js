@@ -147,6 +147,48 @@ test('heading slugs strip inline Markdown and HTML', () => {
     ['link-and-code-and-bold-em', 'the-__init__-method', 'api-reference', 'qa-1', 'snake_case_name']);
 });
 
+const undef = (src) => parseMarkdown(src).undefinedReferences;
+
+test('undefinedReferences: full reference with a missing label', () => {
+  assert.deepEqual(undef('See [a][missing] here.'), [{ label: 'missing', text: 'a', line: 1, column: 5 }]);
+  assert.deepEqual(undef(md('x', '  [b][Two  Words]')), [{ label: 'two words', text: 'b', line: 2, column: 3 }]);
+  assert.deepEqual(parseMarkdown('').undefinedReferences, []);
+});
+
+test('undefinedReferences: labels match case-insensitively and definitions may follow their use', () => {
+  const src = md('[a][Missing] and [c][]', '', '[missing]: x', '[C]: y');
+  assert.deepEqual(undef(src), []);
+  assert.deepEqual(extractLinks(src).map((l) => [l.type, l.url, l.reference]),
+    [['reference', 'x', 'missing'], ['reference', 'y', 'c']]);
+});
+
+test('undefinedReferences: collapsed references and images are reported', () => {
+  assert.deepEqual(undef('[A  b][]'), [{ label: 'a b', text: 'A  b', line: 1, column: 1 }]);
+  assert.deepEqual(undef('x ![img][nope]'), [{ label: 'nope', text: 'img', line: 1, column: 3 }]);
+});
+
+test('undefinedReferences: shortcuts, footnotes, task items and code are not reported', () => {
+  const src = md(
+    'A shortcut [a] and a footnote[^1] and `[a][b]` in code.',
+    '- [ ] todo',
+    '- [x] done',
+    '```',
+    '[a][b] and [c][]',
+    '```',
+    '[^1]: note',
+  );
+  assert.deepEqual(undef(src), []);
+});
+
+test('undefinedReferences: one report per reference; defined links are unchanged', () => {
+  assert.equal(undef('[a][b][c]').length, 1);
+  const src = md('[ok][d] [bad][zz]', '[d]: https://d');
+  assert.deepEqual(extractLinks(src), [
+    { type: 'reference', text: 'ok', url: 'https://d', line: 1, column: 1, reference: 'd', definitionLine: 2 },
+  ]);
+  assert.deepEqual(undef(src), [{ label: 'zz', text: 'bad', line: 1, column: 9 }]);
+});
+
 test('headings in fences are ignored; links in headings are extracted; empty input', () => {
   const result = parseMarkdown(md('```', '# not', '```', '# See [docs](https://d)'));
   assert.deepEqual(result.headings, [{ level: 1, text: 'See [docs](https://d)', slug: 'see-docs', line: 4 }]);
