@@ -287,3 +287,25 @@ test('checkRedirects off: fetch follows redirects and findings have no redirect 
   assert.deepEqual(inits.map((i) => i.redirect), ['follow']);
   assert.deepEqual(Object.keys(f), ['file', 'line', 'target', 'status', 'httpStatus', 'reason']);
 });
+
+// --- cache --------------------------------------------------------------------
+
+test('cache: hits skip fetching, misses are stored with now(), duplicates share one entry', async () => {
+  const cache = new Map([['https://hit.test/', { status: 'ok', httpStatus: 204, reason: null, checkedAt: 1 }]]);
+  const { fetchImpl, calls } = fakeFetch({ 'https://miss.test/': () => 200, 'https://bad.test/': () => 500 });
+  const findings = await checkExternalLinks([
+    { file: 'a.md', line: 1, target: 'https://hit.test/#x' },
+    { file: 'a.md', line: 2, target: 'https://miss.test/' },
+    { file: 'a.md', line: 3, target: 'https://miss.test/#y' },
+    { file: 'a.md', line: 4, target: 'https://bad.test/' },
+  ], { ...base, retries: 0, fetchImpl, cache, now: () => 42 });
+  assert.deepEqual(brief(findings), [
+    ['a.md', 1, 'https://hit.test/#x', 'ok', 204, null],
+    ['a.md', 2, 'https://miss.test/', 'ok', 200, null],
+    ['a.md', 3, 'https://miss.test/#y', 'ok', 200, null],
+    ['a.md', 4, 'https://bad.test/', 'broken', 500, 'HTTP 500'],
+  ]);
+  assert.deepEqual(calls, [['HEAD', 'https://miss.test/'], ['HEAD', 'https://bad.test/']]);
+  assert.deepEqual(cache.get('https://miss.test/'), { status: 'ok', httpStatus: 200, reason: null, checkedAt: 42 });
+  assert.equal(cache.has('https://bad.test/'), false);
+});

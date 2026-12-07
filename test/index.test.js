@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as api from '../src/index.js';
+import * as cache from '../src/cache.js';
 import * as cli from '../src/cli.js';
 import * as feed from '../src/feed.js';
 import * as httpCheck from '../src/http-check.js';
@@ -21,6 +22,7 @@ const EXPECTED = {
   checkLocalLinks: localCheck, parseHtml: localCheck, documentKind: localCheck,
   ignoredLines: ignoreDirectives,
   checkExternalLinks: httpCheck,
+  loadCache: cache, saveCache: cache,
   auditSocialCards: socialCard, auditSocialCardHtml: socialCard,
   parseSitemapXml: sitemap, auditSitemap: sitemap,
   parseFeedXml: feed, auditFeeds: feed,

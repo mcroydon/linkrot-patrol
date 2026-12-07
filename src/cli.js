@@ -5,6 +5,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { DEFAULT_CACHE_TTL_SECONDS, loadCache, saveCache } from './cache.js';
 import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { toPosixRelative } from './ignore.js';
@@ -47,6 +48,10 @@ Options:
   --max-concurrency <n>          Maximum simultaneous HTTP requests (default: 5)
   --check-redirects              Follow redirects hop by hop; warn on permanent
                                  (301/308) redirects and report the final URL
+  --cache <file>                 Cache ok/warning external URL results in a JSON
+                                 file (relative to [dir]); ignored with --offline
+  --cache-ttl <seconds>          Cache entry lifetime, a positive integer
+                                 (default: 86400)
   --quiet                        Print nothing when there are no failures
   --ignore <pattern>             File/directory name, or path/glob relative to
                                  [dir] (e.g. apps/story/index.html, docs/**),
@@ -68,6 +73,7 @@ const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
   'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects', feeds: 'feeds',
+  cache: 'cache', 'cache-ttl': 'cacheTtl',
 };
 
 const OPTIONS = {
@@ -81,6 +87,8 @@ const OPTIONS = {
   timeout: { type: 'string' },
   'max-concurrency': { type: 'string' },
   'check-redirects': { type: 'boolean', default: false },
+  cache: { type: 'string' },
+  'cache-ttl': { type: 'string' },
   quiet: { type: 'boolean', default: false },
   ignore: { type: 'string', multiple: true, default: [] },
   'ignore-url': { type: 'string', multiple: true, default: [] },
@@ -111,6 +119,9 @@ export function parseCliArgs(argv) {
   }
   const timeoutMs = positiveInt(values.timeout, '--timeout', 'a positive number of milliseconds');
   const maxConcurrency = positiveInt(values['max-concurrency'], '--max-concurrency', 'a positive integer');
+  if (values.cache !== undefined && values.cache.trim() === '') throw new UsageError('--cache requires a path');
+  const cacheTtl = positiveInt(values['cache-ttl'], '--cache-ttl', 'a positive integer number of seconds')
+    ?? DEFAULT_CACHE_TTL_SECONDS;
   const baseUrl = values['base-url'];
   if (baseUrl !== undefined && !isHttpUrl(baseUrl)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
   const targets = positionals.length ? positionals : ['.'];
@@ -127,6 +138,8 @@ export function parseCliArgs(argv) {
     timeoutMs,
     maxConcurrency,
     checkRedirects: values['check-redirects'],
+    cache: values.cache,
+    cacheTtl,
     quiet: values.quiet,
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
     ignorePatterns: values['ignore-url'],
@@ -155,7 +168,8 @@ function isHttpUrl(value) {
 
 /**
  * Run the CLI. `io` may supply `stdout`/`stderr` (objects with `write`), `cwd`,
- * and `fetchImpl` (passed to the HTTP checker). Resolves to an exit code.
+ * `fetchImpl` (passed to the HTTP checker), and `now` (clock in epoch ms, for
+ * the response cache). Resolves to an exit code.
  */
 export async function runCli(argv = [], io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -210,9 +224,13 @@ export async function runCli(argv = [], io = {}) {
 
   const files = loneDir ? undefined : await expandTargets(root, targets.map((t) => t.abs), { ignore: opts.ignore });
   const findings = await checkLocalLinks(root, { ignore: opts.ignore, publicDir: opts.publicDir, files });
+  // The response cache is only touched when external checks actually run.
+  const now = typeof io.now === 'function' ? io.now : Date.now;
+  const cacheFile = !opts.offline && opts.cache ? path.resolve(root, opts.cache) : null;
+  const cache = cacheFile ? await loadCache(cacheFile, { now: now(), ttlSeconds: opts.cacheTtl }) : undefined;
   const httpOptions = {
     timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
-    checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl,
+    checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl, cache, now,
   };
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore, files);
@@ -235,6 +253,13 @@ export async function runCli(argv = [], io = {}) {
     findings.push(...audits.map(reroot));
   }
   if (!opts.offline && feedRefs.length) findings.push(...await checkExternalLinks(feedRefs, httpOptions));
+  if (cacheFile) {
+    try {
+      await saveCache(cacheFile, cache);
+    } catch (err) {
+      stderr.write(`linkrot-patrol: could not write cache ${cacheFile}: ${err.message}\n`);
+    }
+  }
 
   const failed = hasFailures(findings, { strict: opts.strict });
   if (opts.quiet && !failed) return 0;

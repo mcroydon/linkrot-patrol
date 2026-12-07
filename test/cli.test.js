@@ -133,6 +133,20 @@ test('parseCliArgs collects every positional into targets; dir is the first', ()
   assert.equal(opts.dir, 'README.md');
 });
 
+test('parseCliArgs parses --cache and --cache-ttl (default 86400) and marks them explicit', () => {
+  const defaults = parseCliArgs([]);
+  assert.equal(defaults.cache, undefined);
+  assert.equal(defaults.cacheTtl, 86400);
+  assert.ok(!defaults.explicit.has('cacheTtl'));
+  const opts = parseCliArgs(['--cache', 'c.json', '--cache-ttl', '3600']);
+  assert.equal(opts.cache, 'c.json');
+  assert.equal(opts.cacheTtl, 3600);
+  assert.ok(opts.explicit.has('cache') && opts.explicit.has('cacheTtl'));
+  assert.throws(() => parseCliArgs(['--cache-ttl', 'abc']), UsageError);
+  assert.throws(() => parseCliArgs(['--cache', ' ']), UsageError);
+  assert.ok(USAGE.includes('--cache <file>') && USAGE.includes('--cache-ttl <seconds>'));
+});
+
 test('missing target or unsupported file type exits 2', async (t) => {
   const dir = await fixture(t, { 'notes.txt': 'hi\n', 'index.md': '# ok\n' });
   const missing = await run(['index.md', 'nope', '--offline'], { cwd: dir });
