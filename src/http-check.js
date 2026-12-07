@@ -17,7 +17,10 @@ const PERMANENT_REDIRECTS = new Set([301, 308]);
  * `retryDelayMs` (base for exponential backoff, default 500),
  * `ignorePatterns` (strings matched as substrings, or RegExps), `headers`,
  * `fetchImpl` (defaults to global `fetch`), `checkRedirects` (follow redirects
- * by hand and warn on 301/308, default false), and `maxRedirects` (default 10).
+ * by hand and warn on 301/308, default false), `maxRedirects` (default 10),
+ * `cache` (a Map-like `get`/`set` store, e.g. from `loadCache`; only ok/warning
+ * results are read from or written to it), and `now` (clock for cache
+ * `checkedAt` timestamps, default `Date.now`).
  * Returns findings `{ file, line, target, status, httpStatus, reason }` in input
  * order, where status is 'ok', 'broken', 'warning', or 'skipped'. With
  * `checkRedirects`, redirected ok/warning findings also carry `finalUrl` and
@@ -47,14 +50,34 @@ export async function checkExternalLinks(refs, options = {}) {
     else { results.set(key, null); pending.push(key); }
   }
 
+  // Cached ok/warning results (stored under `r:`-prefixed keys when following
+  // redirects by hand, since those findings differ) skip the network entirely.
+  const cache = opts.cache;
+  const now = typeof opts.now === 'function' ? opts.now : Date.now;
+  const cacheKey = (key) => (opts.checkRedirects ? `r:${key}` : key);
+  const toFetch = [];
+  for (const key of pending) {
+    const hit = cache?.get(cacheKey(key));
+    if (hit && (hit.status === 'ok' || hit.status === 'warning')) {
+      const { checkedAt, ...finding } = hit;
+      results.set(key, finding);
+    } else {
+      toFetch.push(key);
+    }
+  }
+
   let next = 0;
   const worker = async () => {
-    while (next < pending.length) {
-      const key = pending[next++];
-      results.set(key, await checkUrl(key, fetchImpl, opts));
+    while (next < toFetch.length) {
+      const key = toFetch[next++];
+      const finding = await checkUrl(key, fetchImpl, opts);
+      results.set(key, finding);
+      if (cache && (finding.status === 'ok' || finding.status === 'warning')) {
+        cache.set(cacheKey(key), { ...finding, checkedAt: now() });
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, worker));
 
   return external.map(({ ref, key }) => ({
     file: ref.file,

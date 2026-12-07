@@ -29,6 +29,8 @@ const SCHEMA = {
   format: [(v) => FORMATS.includes(v), `one of ${FORMATS.map((f) => `"${f}"`).join(', ')}`],
   onlyFailures: [isBoolean, 'a boolean'],
   checkRedirects: [isBoolean, 'a boolean'],
+  cache: [(v) => typeof v === 'string' && v.trim() !== '', 'a non-empty string'],
+  cacheTtl: [(v) => Number.isInteger(v) && v > 0, 'a positive integer'],
 };
 
 /**
