@@ -121,6 +121,20 @@ test('validateConfig rejects invalid field types with the key name', () => {
   }
 });
 
+test('acceptStatus accepts integer status arrays and rejects strings or out-of-range codes', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'linkrot-accept-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, CONFIG_FILENAME), JSON.stringify({ acceptStatus: [403, 999] }));
+  assert.deepEqual(await loadConfig(dir), { acceptStatus: [403, 999] });
+  await writeFile(path.join(dir, CONFIG_FILENAME), JSON.stringify({ acceptStatus: ['403'] }));
+  await assert.rejects(loadConfig(dir), /"acceptStatus" must be an array of integer HTTP status codes from 100 to 999, got \["403"\]/);
+  for (const bad of [403, [42], [1000], [403.5], [null]]) {
+    assert.throws(() => validateConfig({ acceptStatus: bad }, 'cfg'), /^Error: cfg: "acceptStatus" must be/, JSON.stringify(bad));
+  }
+  assert.deepEqual(mergeConfig({ acceptStatus: [999] }, { acceptStatus: [403] }, ['acceptStatus']).acceptStatus, [403]);
+  assert.deepEqual(mergeConfig({ acceptStatus: [999] }, { acceptStatus: undefined }, []).acceptStatus, [999]);
+});
+
 test('validateConfig accepts format "github"', () => {
   assert.deepEqual(validateConfig({ format: 'github' }), { format: 'github' });
 });

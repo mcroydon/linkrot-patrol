@@ -20,7 +20,9 @@ const PERMANENT_REDIRECTS = new Set([301, 308]);
  * by hand and warn on 301/308, default false), `maxRedirects` (default 10),
  * `cache` (a Map-like `get`/`set` store, e.g. from `loadCache`; only ok/warning
  * results are read from or written to it), and `now` (clock for cache
- * `checkedAt` timestamps, default `Date.now`).
+ * `checkedAt` timestamps, default `Date.now`), and `acceptStatus` (integer
+ * HTTP statuses, e.g. `[403, 999]`, whose final non-redirect response counts as
+ * ok with reason `accepted status <code>`; accepted statuses are never retried).
  * Returns findings `{ file, line, target, status, httpStatus, reason }` in input
  * order, where status is 'ok', 'broken', 'warning', or 'skipped'. With
  * `checkRedirects`, redirected ok/warning findings also carry `finalUrl` and
@@ -33,6 +35,7 @@ export async function checkExternalLinks(refs, options = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
   const concurrency = Math.max(1, Math.floor(Number(opts.concurrency)) || 1);
   const ignore = (opts.ignorePatterns ?? []).map(toMatcher);
+  if (opts.acceptStatus != null && !Array.isArray(opts.acceptStatus)) throw new TypeError('acceptStatus must be an array');
 
   // One check per unique URL key (fragments never reach the server, so they are dropped).
   const external = [];
@@ -72,7 +75,9 @@ export async function checkExternalLinks(refs, options = {}) {
       const key = toFetch[next++];
       const finding = await checkUrl(key, fetchImpl, opts);
       results.set(key, finding);
-      if (cache && (finding.status === 'ok' || finding.status === 'warning')) {
+      // Accepted statuses are not cached, so dropping one from acceptStatus takes effect at once.
+      const accepted = finding.reason?.startsWith('accepted status');
+      if (cache && !accepted && (finding.status === 'ok' || finding.status === 'warning')) {
         cache.set(cacheKey(key), { ...finding, checkedAt: now() });
       }
     }
@@ -93,9 +98,11 @@ async function checkUrl(url, fetchImpl, opts) {
     let result;
     try {
       const { status, reason, finalUrl, redirects, permanent } = await request(url, fetchImpl, opts);
+      const accepted = !reason && opts.acceptStatus?.includes(status);
       if (reason) result = broken(status, reason);
+      else if (accepted) result = { status: 'ok', httpStatus: status, reason: `accepted status ${status}` };
       else result = status < 400 ? ok(status) : broken(status, `HTTP ${status}`);
-      result.retryable = !reason && (status === 429 || status >= 500);
+      result.retryable = !reason && !accepted && (status === 429 || status >= 500);
       if (redirects > 0 && result.status === 'ok') {
         if (permanent) Object.assign(result, { status: 'warning', reason: `permanent redirect (${permanent}) to ${finalUrl}` });
         Object.assign(result, { finalUrl, redirects });

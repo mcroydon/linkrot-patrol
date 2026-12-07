@@ -31,6 +31,8 @@ const SCHEMA = {
   checkRedirects: [isBoolean, 'a boolean'],
   cache: [(v) => typeof v === 'string' && v.trim() !== '', 'a non-empty string'],
   cacheTtl: [(v) => Number.isInteger(v) && v > 0, 'a positive integer'],
+  acceptStatus: [(v) => Array.isArray(v) && v.every((n) => Number.isInteger(n) && n >= 100 && n <= 999),
+    'an array of integer HTTP status codes from 100 to 999'],
 };
 
 /**
