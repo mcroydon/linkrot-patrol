@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as api from '../src/index.js';
 import * as cli from '../src/cli.js';
+import * as feed from '../src/feed.js';
 import * as httpCheck from '../src/http-check.js';
 import * as ignoreDirectives from '../src/ignore-directives.js';
 import * as localCheck from '../src/local-check.js';
@@ -22,6 +23,7 @@ const EXPECTED = {
   checkExternalLinks: httpCheck,
   auditSocialCards: socialCard, auditSocialCardHtml: socialCard,
   parseSitemapXml: sitemap, auditSitemap: sitemap,
+  parseFeedXml: feed, auditFeeds: feed,
   formatText: report, formatJson: report, formatMarkdown: report, formatGithub: report, summarizeFindings: report, hasFailures: report,
   formatSarif: sarif,
   runCli: cli, parseCliArgs: cli, UsageError: cli, USAGE: cli,

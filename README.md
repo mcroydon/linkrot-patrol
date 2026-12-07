@@ -36,7 +36,7 @@ is the project root (`dir` below). With files or several paths, the current
 directory is the root: config is loaded from it and reported `file` paths are
 relative to it. Only the given documents are scanned, but their links still
 resolve against the whole tree (anchors in other files, `index.html`,
-`--public-dir`). `--social` and `--sitemap` only run on directory targets.
+`--public-dir`). `--social`, `--sitemap`, and `--feeds` only run on directory targets.
 Examples:
 
 ```sh
@@ -65,6 +65,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--ignore <pattern>` | File/directory to skip; repeatable (`node_modules` and `.git` are always skipped). A bare name (`dist`) matches at any depth; an entry with a `/` is a path relative to `[dir]` (`apps/story/index.html`) and may use `*`, `?`, and `**` globs (`examples/01-*/**`, `docs/**/*.draft.md`) |
 | `--ignore-url <pattern>` | Skip external URLs containing `<pattern>`; repeatable. Config key: `ignorePatterns` |
 | `--sitemap` | Audit `<dir>/sitemap.xml` (local pages are checked with `--base-url`) |
+| `--feeds` | Audit RSS 2.0 / Atom feeds at `<dir>/feed.xml`, `rss.xml`, `atom.xml`, and `index.xml`: channel/item `<link>`s, permalink `<guid>`s, and enclosures (RSS), or `alternate`/`enclosure` `<link href>`s (Atom). Invalid URLs are `broken`; relative URLs are `warning` (feed readers need absolute URLs); a file whose root is neither `<rss>` nor `<feed>` is a `warning`. With `--base-url`, URLs under it must map to a local page (`page`, `page/index.html`, `page.html`; enclosures are also looked up in `--public-dir`); other http(s) URLs are checked over HTTP unless `--offline`. Config key: `feeds` |
 | `--config <path>` | Config file (default: `<dir>/.linkrotpatrol.json` if present); explicit command-line flags override config values |
 | `-h`, `--help` | Show help |
 | `-V`, `--version` | Print the version and exit |
@@ -180,6 +181,8 @@ Exports:
 | Local links | `checkLocalLinks`, `parseHtml`, `documentKind` |
 | External links | `checkExternalLinks` |
 | Social cards | `auditSocialCards`, `auditSocialCardHtml` |
+| Sitemaps | `parseSitemapXml`, `auditSitemap` |
+| Feeds | `parseFeedXml`, `auditFeeds` (pass `externalRefs: []` to collect off-site URLs for `checkExternalLinks`) |
 | Reports | `formatText`, `formatJson`, `formatMarkdown`, `formatGithub`, `formatSarif`, `summarizeFindings`, `hasFailures` |
 | CLI | `runCli(argv, io)` (resolves to an exit code, never calls `process.exit`), `parseCliArgs`, `UsageError`, `USAGE` |
 

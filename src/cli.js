@@ -14,6 +14,7 @@ import {
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
 import { formatSarif } from './sarif.js';
+import { auditFeeds } from './feed.js';
 import { auditSitemap } from './sitemap.js';
 import { auditSocialCards } from './social-card.js';
 
@@ -52,6 +53,8 @@ Options:
                                  to skip (repeatable)
   --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
   --sitemap                      Audit <dir>/sitemap.xml (local pages checked with --base-url)
+  --feeds                        Audit RSS/Atom feeds (<dir>/feed.xml, rss.xml, atom.xml,
+                                 index.xml); URLs under --base-url must exist locally
   --config <path>                Config file (default: <dir>/.linkrotpatrol.json if present);
                                  explicit command-line flags override config values
   -h, --help                     Show this help
@@ -64,7 +67,7 @@ Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage
 const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
-  'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects',
+  'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects', feeds: 'feeds',
 };
 
 const OPTIONS = {
@@ -82,6 +85,7 @@ const OPTIONS = {
   ignore: { type: 'string', multiple: true, default: [] },
   'ignore-url': { type: 'string', multiple: true, default: [] },
   sitemap: { type: 'boolean', default: false },
+  feeds: { type: 'boolean', default: false },
   config: { type: 'string' },
   help: { type: 'boolean', short: 'h', default: false },
   version: { type: 'boolean', short: 'V', default: false },
@@ -127,6 +131,7 @@ export function parseCliArgs(argv) {
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
     ignorePatterns: values['ignore-url'],
     sitemap: values.sitemap,
+    feeds: values.feeds,
     config: values.config,
     explicit,
     help: values.help,
@@ -205,22 +210,31 @@ export async function runCli(argv = [], io = {}) {
 
   const files = loneDir ? undefined : await expandTargets(root, targets.map((t) => t.abs), { ignore: opts.ignore });
   const findings = await checkLocalLinks(root, { ignore: opts.ignore, publicDir: opts.publicDir, files });
+  const httpOptions = {
+    timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
+    checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl,
+  };
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore, files);
-    findings.push(...await checkExternalLinks(refs, {
-      timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
-      checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl,
-    }));
+    findings.push(...await checkExternalLinks(refs, httpOptions));
   }
-  // Social-card and sitemap audits only run on directory targets; their
+  // Social-card, sitemap, and feed audits only run on directory targets; their
   // findings are re-rooted so `file` stays relative to the project root.
   const publicDir = resolvePublicDirs(root, opts.publicDir);
+  const feedRefs = [];
   for (const dir of new Set(targets.filter((t) => t.isDir).map((t) => t.abs))) {
+    const reroot = (f) => (dir === root ? f : { ...f, file: toPosixRelative(root, path.join(dir, f.file)) });
     const audits = [];
     if (opts.social) audits.push(...await auditSocialCards(dir, { ignore: opts.ignore, baseUrl: opts.baseUrl, publicDir }));
     if (opts.sitemap) audits.push(...await auditSitemap(dir, { baseUrl: opts.baseUrl }));
-    findings.push(...audits.map((f) => (dir === root ? f : { ...f, file: toPosixRelative(root, path.join(dir, f.file)) })));
+    if (opts.feeds) {
+      const externalRefs = [];
+      audits.push(...await auditFeeds(dir, { baseUrl: opts.baseUrl, publicDir, externalRefs }));
+      feedRefs.push(...externalRefs.map(reroot));
+    }
+    findings.push(...audits.map(reroot));
   }
+  if (!opts.offline && feedRefs.length) findings.push(...await checkExternalLinks(feedRefs, httpOptions));
 
   const failed = hasFailures(findings, { strict: opts.strict });
   if (opts.quiet && !failed) return 0;
