@@ -38,7 +38,9 @@ Options:
   --only-failures                Hide ok entries from text/markdown output
   --strict                       Treat warnings as failures
   --timeout <ms>                 Per-request HTTP timeout (default: 10000)
-  --ignore <pattern>             File/directory name, or path/glob relative to
+  --max-concurrency <n>          Maximum simultaneous HTTP requests (default: 5)
+  --quiet                        Print nothing when there are no failures
+  --ignore<pattern>             File/directory name, or path/glob relative to
                                  [dir] (e.g. apps/story/index.html, docs/**),
                                  to skip (repeatable)
   --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
@@ -54,6 +56,7 @@ Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage
 const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
+  'max-concurrency': 'maxConcurrency',
 };
 
 const OPTIONS = {
@@ -65,6 +68,8 @@ const OPTIONS = {
   'only-failures': { type: 'boolean', default: false },
   strict: { type: 'boolean', default: false },
   timeout: { type: 'string' },
+  'max-concurrency': { type: 'string' },
+  quiet: { type: 'boolean', default: false },
   ignore: { type: 'string', multiple: true, default: [] },
   'ignore-url': { type: 'string', multiple: true, default: [] },
   sitemap: { type: 'boolean', default: false },
@@ -91,13 +96,8 @@ export function parseCliArgs(argv) {
   if (!Object.hasOwn(FORMATTERS, values.format)) {
     throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, github, or sarif)`);
   }
-  let timeoutMs;
-  if (values.timeout !== undefined) {
-    timeoutMs = Number(values.timeout);
-    if (!/^\d+$/.test(values.timeout.trim()) || !(timeoutMs > 0)) {
-      throw new UsageError(`invalid --timeout "${values.timeout}" (expected a positive number of milliseconds)`);
-    }
-  }
+  const timeoutMs = positiveInt(values.timeout, '--timeout', 'a positive number of milliseconds');
+  const maxConcurrency = positiveInt(values['max-concurrency'], '--max-concurrency', 'a positive integer');
   const baseUrl = values['base-url'];
   if (baseUrl !== undefined && !isHttpUrl(baseUrl)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
   return {
@@ -110,6 +110,8 @@ export function parseCliArgs(argv) {
     onlyFailures: values['only-failures'],
     strict: values.strict,
     timeoutMs,
+    maxConcurrency,
+    quiet: values.quiet,
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
     ignorePatterns: values['ignore-url'],
     sitemap: values.sitemap,
@@ -117,6 +119,14 @@ export function parseCliArgs(argv) {
     explicit,
     help: values.help,
   };
+}
+
+// Parse an optional flag value as a positive integer, or throw `UsageError`.
+function positiveInt(raw, flag, expected) {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !(n > 0)) throw new UsageError(`invalid ${flag} "${raw}" (expected ${expected})`);
+  return n;
 }
 
 function isHttpUrl(value) {
@@ -168,7 +178,8 @@ export async function runCli(argv = [], io = {}) {
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore);
     findings.push(...await checkExternalLinks(refs, {
-      timeoutMs: opts.timeoutMs, ignorePatterns: opts.ignorePatterns, fetchImpl: io.fetchImpl,
+      timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
+      fetchImpl: io.fetchImpl,
     }));
   }
   if (opts.social) {
@@ -178,8 +189,10 @@ export async function runCli(argv = [], io = {}) {
     findings.push(...await auditSitemap(root, { baseUrl: opts.baseUrl }));
   }
 
+  const failed = hasFailures(findings, { strict: opts.strict });
+  if (opts.quiet && !failed) return 0;
   stdout.write(FORMATTERS[opts.format](findings, { onlyFailures: opts.onlyFailures }));
-  return hasFailures(findings, { strict: opts.strict }) ? 1 : 0;
+  return failed ? 1 : 0;
 }
 
 export class UsageError extends Error {}

@@ -21,6 +21,7 @@ const SCHEMA = {
   publicDir: [(v) => (typeof v === 'string' && v.trim() !== '')
     || (isStringArray(v) && v.every((s) => s.trim() !== '')), 'a non-empty string or an array of non-empty strings'],
   timeoutMs: [(v) => typeof v === 'number' && Number.isFinite(v) && v > 0, 'a positive number'],
+  maxConcurrency: [(v) => Number.isInteger(v) && v > 0, 'a positive integer'],
   strict: [isBoolean, 'a boolean'],
   social: [isBoolean, 'a boolean'],
   offline: [isBoolean, 'a boolean'],

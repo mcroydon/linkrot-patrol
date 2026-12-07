@@ -36,7 +36,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 
 | Flag | Description |
 | --- | --- |
-| `--format <text\|json\|markdown\|github\|sarif>` | Output format (default: `text`) |
+| `--format <text\|json\|markdown\|github\|sarif>` | Output format (default: `text`); `github` emits GitHub Actions `::error`/`::warning` annotations, `sarif` emits a SARIF 2.1.0 log for code scanning |
 | `--offline` | Skip external HTTP checks |
 | `--social` | Audit Open Graph / Twitter Card / favicon tags |
 | `--base-url <url>` | Site base URL for resolving social-card assets to local files |
@@ -44,7 +44,12 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--only-failures` | Hide `ok` entries from text/markdown output |
 | `--strict` | Treat warnings as failures |
 | `--timeout <ms>` | Per-request HTTP timeout (default: `10000`) |
+| `--max-concurrency <n>` | Maximum simultaneous HTTP requests, a positive integer (default: `5`). Config key: `maxConcurrency` |
+| `--quiet` | Print nothing (and exit `0`) when there are no failures; failures are reported as usual |
 | `--ignore <pattern>` | File/directory to skip; repeatable (`node_modules` and `.git` are always skipped). A bare name (`dist`) matches at any depth; an entry with a `/` is a path relative to `[dir]` (`apps/story/index.html`) and may use `*`, `?`, and `**` globs (`examples/01-*/**`, `docs/**/*.draft.md`) |
+| `--ignore-url <pattern>` | Skip external URLs containing `<pattern>`; repeatable. Config key: `ignorePatterns` |
+| `--sitemap` | Audit `<dir>/sitemap.xml` (local pages are checked with `--base-url`) |
+| `--config <path>` | Config file (default: `<dir>/.linkrotpatrol.json` if present); explicit command-line flags override config values |
 | `-h`, `--help` | Show help |
 
 ### Exit codes
