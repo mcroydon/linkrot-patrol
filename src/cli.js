@@ -48,6 +48,8 @@ Options:
   --max-concurrency <n>          Maximum simultaneous HTTP requests (default: 5)
   --check-redirects              Follow redirects hop by hop; warn on permanent
                                  (301/308) redirects and report the final URL
+  --check-fragments              Fetch external HTML pages and warn when a link's
+                                 #fragment matches no id or <a name> anchor
   --cache <file>                 Cache ok/warning external URL results in a JSON
                                  file (relative to [dir]); ignored with --offline
   --cache-ttl <seconds>          Cache entry lifetime, a positive integer
@@ -75,6 +77,7 @@ const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
   'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects', feeds: 'feeds',
+  'check-fragments': 'checkFragments',
   cache: 'cache', 'cache-ttl': 'cacheTtl', 'accept-status': 'acceptStatus',
 };
 
@@ -89,6 +92,7 @@ const OPTIONS = {
   timeout: { type: 'string' },
   'max-concurrency': { type: 'string' },
   'check-redirects': { type: 'boolean', default: false },
+  'check-fragments': { type: 'boolean', default: false },
   cache: { type: 'string' },
   'cache-ttl': { type: 'string' },
   quiet: { type: 'boolean', default: false },
@@ -148,6 +152,7 @@ export function parseCliArgs(argv) {
     timeoutMs,
     maxConcurrency,
     checkRedirects: values['check-redirects'],
+    checkFragments: values['check-fragments'],
     cache: values.cache,
     cacheTtl,
     quiet: values.quiet,
@@ -241,7 +246,8 @@ export async function runCli(argv = [], io = {}) {
   const cache = cacheFile ? await loadCache(cacheFile, { now: now(), ttlSeconds: opts.cacheTtl }) : undefined;
   const httpOptions = {
     timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
-    checkRedirects: opts.checkRedirects, acceptStatus: opts.acceptStatus, fetchImpl: io.fetchImpl, cache, now,
+    checkRedirects: opts.checkRedirects, checkFragments: opts.checkFragments, acceptStatus: opts.acceptStatus,
+    fetchImpl: io.fetchImpl, cache, now,
   };
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore, files);

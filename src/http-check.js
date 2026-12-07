@@ -3,6 +3,7 @@
 // per-request timeout, HEAD→GET fallback, and retries on transient failures.
 
 import { setTimeout as sleep } from 'node:timers/promises';
+import { parseHtml } from './local-check.js';
 
 const DEFAULTS = { concurrency: 5, timeoutMs: 10_000, retries: 2, retryDelayMs: 500 };
 const HEAD_UNSUPPORTED = new Set([405, 501]);
@@ -35,7 +36,11 @@ export function isExternalTarget(target) {
  * ok with reason `accepted status <code>`; accepted statuses are never retried),
  * `maxRetryAfterMs` (cap on a 429/503 `Retry-After` wait, default 30000; larger,
  * missing, or invalid values fall back to the backoff), and `sleepImpl` (delay
- * function, default `node:timers/promises` setTimeout). A URL whose every
+ * function, default `node:timers/promises` setTimeout), and `checkFragments`
+ * (default false: after a URL passes as ok/warning, GET its HTML once and turn
+ * refs whose `#fragment` matches no `id`/`<a name>` into warnings with reason
+ * `fragment "#x" not found`; `#`, `#top`, and `#!`/`#/` routes are skipped, and
+ * fragment results are never cached). A URL whose every
  * attempt got HTTP 429 is `skipped` (reason `rate limited (HTTP 429)`).
  * Returns findings `{ file, line, target, status, httpStatus, reason }` in input
  * order, where status is 'ok', 'broken', 'warning', or 'skipped'. With
@@ -99,12 +104,75 @@ export async function checkExternalLinks(refs, options = {}) {
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, worker));
 
-  return external.map(({ ref, key }) => ({
-    file: ref.file,
-    line: ref.line,
-    target: ref.target,
-    ...results.get(key),
-  }));
+  // Optional second step: verify `#fragment`s against the anchors of HTML pages
+  // whose base URL passed. Each page is fetched at most once; fragment results
+  // are never cached.
+  const anchorsByKey = new Map();
+  if (opts.checkFragments) {
+    const pages = [];
+    for (const entry of external) {
+      entry.fragment = checkableFragment(entry.ref.target);
+      const base = results.get(entry.key);
+      if (entry.fragment === null || !base || (base.status !== 'ok' && base.status !== 'warning')) continue;
+      if (!anchorsByKey.has(entry.key)) { anchorsByKey.set(entry.key, null); pages.push(entry.key); }
+    }
+    let nextPage = 0;
+    const pageWorker = async () => {
+      while (nextPage < pages.length) {
+        const key = pages[nextPage++];
+        anchorsByKey.set(key, await fetchAnchors(results.get(key).finalUrl ?? key, fetchImpl, opts));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, pageWorker));
+  }
+
+  return external.map(({ ref, key, fragment }) => {
+    const finding = { file: ref.file, line: ref.line, target: ref.target, ...results.get(key) };
+    const anchors = fragment == null ? null : anchorsByKey.get(key);
+    if (anchors && !fragmentMatches(fragment, anchors)) {
+      finding.status = 'warning';
+      finding.reason = `fragment "#${fragment}" not found`;
+    }
+    return finding;
+  });
+}
+
+// The fragment of `target` as written, or null when it is absent or should not
+// be verified (empty, `#top`, or an SPA hash route starting with `!` or `/`).
+function checkableFragment(target) {
+  const raw = typeof target === 'string' ? target.trim() : '';
+  const i = raw.indexOf('#');
+  if (i === -1) return null;
+  const fragment = raw.slice(i + 1);
+  if (fragment === '' || fragment.toLowerCase() === 'top' || /^[!/]/.test(fragment)) return null;
+  return fragment;
+}
+
+function fragmentMatches(fragment, anchors) {
+  let decoded = fragment;
+  try { decoded = decodeURIComponent(fragment); } catch { /* keep the raw form */ }
+  return [fragment, decoded].some((f) => anchors.has(f) || anchors.has(`user-content-${f}`));
+}
+
+// GET `url` and return the set of its HTML anchors (`id` and `<a name>`), or
+// null when the request fails, the response is not ok, or it is not HTML.
+async function fetchAnchors(url, fetchImpl, opts) {
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      redirect: opts.checkRedirects ? 'manual' : 'follow',
+      headers: opts.headers,
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+    const type = String(res.headers?.get?.('content-type') ?? '').toLowerCase();
+    if (!res.ok || !(type.includes('text/html') || type.includes('application/xhtml+xml'))) {
+      await res.body?.cancel?.().catch(() => {});
+      return null;
+    }
+    return parseHtml(await res.text()).ids;
+  } catch {
+    return null;
+  }
 }
 
 async function checkUrl(url, fetchImpl, opts) {

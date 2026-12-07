@@ -449,6 +449,107 @@ test('503 with Retry-After honors the delay but stays broken when it persists', 
   assert.equal(calls.length, 3);
 });
 
+// --- checkFragments -------------------------------------------------------------
+
+const PAGE = '<html><body><h2 id="install">Install</h2><a name="legacy"></a>'
+  + '<h2 id="user-content-usage">Usage</h2><p id="café">x</p></body></html>';
+const html = (body = PAGE, type = 'text/html; charset=utf-8') =>
+  new Response(body, { status: 200, headers: { 'content-type': type } });
+const page = (body, type) => (method) => (method === 'GET' ? html(body, type) : 200);
+const fragRefs = (...targets) => targets.map((target, i) => ({ file: 'a.md', line: i + 1, target }));
+
+test('checkFragments off: the fragment is ignored and only one HEAD is made', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/p': page() });
+  const findings = await checkExternalLinks(fragRefs('https://d.test/p#missing'), { ...base, fetchImpl });
+  assert.deepEqual(brief(findings), [['a.md', 1, 'https://d.test/p#missing', 'ok', 200, null]]);
+  assert.deepEqual(calls, [['HEAD', 'https://d.test/p']]);
+});
+
+test('checkFragments: id, <a name>, user-content-, and percent-decoded matches are ok; one GET per page', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/p': page() });
+  const findings = await checkExternalLinks(
+    fragRefs('https://d.test/p#install', 'https://d.test/p#legacy', 'https://d.test/p#usage', 'https://d.test/p#caf%C3%A9'),
+    { ...base, fetchImpl, checkFragments: true },
+  );
+  assert.deepEqual(findings.map((f) => [f.status, f.reason]), [['ok', null], ['ok', null], ['ok', null], ['ok', null]]);
+  assert.deepEqual(calls, [['HEAD', 'https://d.test/p'], ['GET', 'https://d.test/p']]);
+});
+
+test('checkFragments: a missing fragment is a warning with the same httpStatus', async () => {
+  const { fetchImpl } = fakeFetch({ 'https://d.test/p': page() });
+  const findings = await checkExternalLinks(fragRefs('https://d.test/p#missing-section', 'https://d.test/p'),
+    { ...base, fetchImpl, checkFragments: true });
+  assert.deepEqual(brief(findings), [
+    ['a.md', 1, 'https://d.test/p#missing-section', 'warning', 200, 'fragment "#missing-section" not found'],
+    ['a.md', 2, 'https://d.test/p', 'ok', 200, null],
+  ]);
+});
+
+test('checkFragments: two fragments on the same URL cause exactly one GET', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/p': page() });
+  const findings = await checkExternalLinks(fragRefs('https://d.test/p#install', 'https://d.test/p#nope'),
+    { ...base, fetchImpl, checkFragments: true });
+  assert.deepEqual(findings.map((f) => f.status), ['ok', 'warning']);
+  assert.equal(calls.filter(([m]) => m === 'GET').length, 1);
+});
+
+test('checkFragments: xhtml pages are checked; non-HTML content types keep the original result', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://d.test/x': page(PAGE, 'application/xhtml+xml'),
+    'https://d.test/f.pdf': page('<p id="a">', 'application/pdf'),
+    'https://d.test/none': page('<p id="a">', ''),
+  });
+  const findings = await checkExternalLinks(
+    fragRefs('https://d.test/x#nope', 'https://d.test/f.pdf#page=2', 'https://d.test/none#zz'),
+    { ...base, fetchImpl, checkFragments: true },
+  );
+  assert.deepEqual(findings.map((f) => [f.status, f.reason]), [
+    ['warning', 'fragment "#nope" not found'], ['ok', null], ['ok', null],
+  ]);
+});
+
+test('checkFragments: #, #top, #!/route and #/route are skipped without a GET', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/app': page() });
+  const findings = await checkExternalLinks(
+    fragRefs('https://d.test/app#', 'https://d.test/app#top', 'https://d.test/app#!/route', 'https://d.test/app#/route'),
+    { ...base, fetchImpl, checkFragments: true },
+  );
+  assert.deepEqual(findings.map((f) => f.status), ['ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(calls, [['HEAD', 'https://d.test/app']]);
+});
+
+test('checkFragments: a broken base URL stays broken and no body GET is made', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/gone': () => 404 });
+  const findings = await checkExternalLinks(fragRefs('https://d.test/gone#install'),
+    { ...base, retries: 0, fetchImpl, checkFragments: true });
+  assert.deepEqual(brief(findings), [['a.md', 1, 'https://d.test/gone#install', 'broken', 404, 'HTTP 404']]);
+  assert.deepEqual(calls, [['HEAD', 'https://d.test/gone']]);
+});
+
+test('checkFragments: a failing body GET leaves the base result unchanged', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://d.test/err': (method) => { if (method === 'GET') throw new Error('reset'); return 200; },
+    'https://d.test/500': (method) => (method === 'GET' ? 500 : 200),
+  });
+  const findings = await checkExternalLinks(fragRefs('https://d.test/err#x', 'https://d.test/500#x'),
+    { ...base, fetchImpl, checkFragments: true });
+  assert.deepEqual(findings.map((f) => [f.status, f.httpStatus, f.reason]), [['ok', 200, null], ['ok', 200, null]]);
+});
+
+test('checkFragments: the cache only ever holds fragment-less base results', async () => {
+  const cache = new Map();
+  const { fetchImpl, calls } = fakeFetch({ 'https://d.test/p': page() });
+  const opts = { ...base, fetchImpl, checkFragments: true, cache, now: () => 7 };
+  const first = await checkExternalLinks(fragRefs('https://d.test/p#nope', 'https://d.test/p#install'), opts);
+  assert.deepEqual(first.map((f) => f.status), ['warning', 'ok']);
+  assert.deepEqual([...cache.entries()], [['https://d.test/p', { status: 'ok', httpStatus: 200, reason: null, checkedAt: 7 }]]);
+  // A cache hit for the base URL still verifies fragments afresh.
+  const second = await checkExternalLinks(fragRefs('https://d.test/p#nope'), opts);
+  assert.equal(second[0].status, 'warning');
+  assert.deepEqual(calls, [['HEAD', 'https://d.test/p'], ['GET', 'https://d.test/p'], ['GET', 'https://d.test/p']]);
+  assert.deepEqual([...cache.keys()], ['https://d.test/p']);
+});
+
 test('Retry-After is read on the final hop when following redirects by hand', async () => {
   const { fetchImpl } = fakeFetch({
     'https://hop.test/': () => redirect(302, 'https://hop.test/end'),

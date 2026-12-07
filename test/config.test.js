@@ -112,6 +112,7 @@ test('validateConfig rejects invalid field types with the key name', () => {
     [{ offline: null }, /"offline" must be a boolean/],
     [{ onlyFailures: 'true' }, /"onlyFailures" must be a boolean/],
     [{ checkRedirects: 'yes' }, /"checkRedirects" must be a boolean/],
+    [{ checkFragments: 'yes' }, /"checkFragments" must be a boolean/],
     [{ format: 'html' }, /"format" must be one of "text", "json", "markdown"/],
     [{ strcit: true }, /unknown option "strcit"/],
   ];
@@ -119,6 +120,12 @@ test('validateConfig rejects invalid field types with the key name', () => {
     assert.throws(() => validateConfig(config, 'cfg'), pattern, JSON.stringify(config));
     assert.throws(() => validateConfig(config, 'cfg'), (err) => err.message.startsWith('cfg: '));
   }
+});
+
+test('checkFragments accepts a boolean and an explicit flag overrides it', () => {
+  assert.deepEqual(validateConfig({ checkFragments: true }), { checkFragments: true });
+  assert.equal(mergeConfig({ checkFragments: true }, { checkFragments: false }, []).checkFragments, true);
+  assert.equal(mergeConfig({ checkFragments: false }, { checkFragments: true }, ['checkFragments']).checkFragments, true);
 });
 
 test('acceptStatus accepts integer status arrays and rejects strings or out-of-range codes', async (t) => {
