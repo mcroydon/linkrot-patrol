@@ -1,0 +1,111 @@
+name: linkrot-patrol
+description: Check Markdown, HTML, and social-card links for rot, with inline PR annotations.
+author: mcroydon
+branding:
+  icon: link
+  color: orange
+
+inputs:
+  path:
+    description: Directory or Markdown/HTML file to check; separate several with whitespace.
+    required: false
+    default: .
+  format:
+    description: Output format (text, json, markdown, github, or sarif).
+    required: false
+    default: github
+  offline:
+    description: Skip external HTTP checks (true/false).
+    required: false
+    default: 'false'
+  social:
+    description: Audit Open Graph / Twitter Card / favicon tags (true/false).
+    required: false
+    default: 'false'
+  sitemap:
+    description: Audit <path>/sitemap.xml (true/false).
+    required: false
+    default: 'false'
+  strict:
+    description: Treat warnings as failures (true/false).
+    required: false
+    default: 'false'
+  only-failures:
+    description: Hide ok entries from text/markdown output (true/false).
+    required: false
+    default: 'true'
+  base-url:
+    description: Site base URL for resolving social-card assets and sitemap pages.
+    required: false
+    default: ''
+  public-dir:
+    description: Static asset directory copied to the site root (e.g. public).
+    required: false
+    default: ''
+  ignore:
+    description: Comma-separated file/directory names, paths, or globs to skip.
+    required: false
+    default: ''
+  ignore-url:
+    description: Comma-separated substrings; external URLs containing any are skipped.
+    required: false
+    default: ''
+  config:
+    description: Path to a config file (default <path>/.linkrotpatrol.json if present).
+    required: false
+    default: ''
+  args:
+    description: Extra command-line arguments, split on whitespace (e.g. "--timeout 5000 --check-redirects").
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run linkrot-patrol
+      shell: bash
+      env:
+        LRP_PATH: ${{ inputs.path }}
+        LRP_FORMAT: ${{ inputs.format }}
+        LRP_OFFLINE: ${{ inputs.offline }}
+        LRP_SOCIAL: ${{ inputs.social }}
+        LRP_SITEMAP: ${{ inputs.sitemap }}
+        LRP_STRICT: ${{ inputs.strict }}
+        LRP_ONLY_FAILURES: ${{ inputs.only-failures }}
+        LRP_BASE_URL: ${{ inputs.base-url }}
+        LRP_PUBLIC_DIR: ${{ inputs.public-dir }}
+        LRP_IGNORE: ${{ inputs.ignore }}
+        LRP_IGNORE_URL: ${{ inputs.ignore-url }}
+        LRP_CONFIG: ${{ inputs.config }}
+        LRP_ARGS: ${{ inputs.args }}
+      # Inputs are passed via env (never interpolated into the script) to avoid shell injection.
+      run: |
+        set -eo pipefail
+        trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+        is_true() { [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "true" ]; }
+        cli=()
+        read -ra paths <<< "$LRP_PATH"
+        if [ "${#paths[@]}" -eq 0 ]; then paths=(.); fi
+        cli+=("${paths[@]}")
+        cli+=(--format "${LRP_FORMAT:-github}")
+        if is_true "$LRP_OFFLINE"; then cli+=(--offline); fi
+        if is_true "$LRP_SOCIAL"; then cli+=(--social); fi
+        if is_true "$LRP_SITEMAP"; then cli+=(--sitemap); fi
+        if is_true "$LRP_STRICT"; then cli+=(--strict); fi
+        if is_true "$LRP_ONLY_FAILURES"; then cli+=(--only-failures); fi
+        if [ -n "$(trim "$LRP_BASE_URL")" ]; then cli+=(--base-url "$(trim "$LRP_BASE_URL")"); fi
+        if [ -n "$(trim "$LRP_PUBLIC_DIR")" ]; then cli+=(--public-dir "$(trim "$LRP_PUBLIC_DIR")"); fi
+        if [ -n "$(trim "$LRP_CONFIG")" ]; then cli+=(--config "$(trim "$LRP_CONFIG")"); fi
+        IFS=',' read -ra items <<< "$LRP_IGNORE"
+        for item in "${items[@]}"; do
+          item="$(trim "$item")"
+          if [ -n "$item" ]; then cli+=(--ignore "$item"); fi
+        done
+        IFS=',' read -ra items <<< "$LRP_IGNORE_URL"
+        for item in "${items[@]}"; do
+          item="$(trim "$item")"
+          if [ -n "$item" ]; then cli+=(--ignore-url "$item"); fi
+        done
+        read -ra extra <<< "$LRP_ARGS"
+        if [ "${#extra[@]}" -gt 0 ]; then cli+=("${extra[@]}"); fi
+        node "${{ github.action_path }}/bin/linkrot-patrol.js" "${cli[@]}"

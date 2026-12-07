@@ -3,7 +3,36 @@
   "version": "0.1.0",
   "description": "Markdown, static-site, and social-card link auditor.",
   "license": "MIT",
+  "keywords": [
+    "link-checker",
+    "broken-links",
+    "markdown",
+    "html",
+    "static-site",
+    "open-graph",
+    "social-cards",
+    "sitemap",
+    "github-actions",
+    "cli"
+  ],
+  "homepage": "https://github.com/mcroydon/linkrot-patrol#readme",
+  "bugs": {
+    "url": "https://github.com/mcroydon/linkrot-patrol/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mcroydon/linkrot-patrol.git"
+  },
   "type": "module",
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js"
