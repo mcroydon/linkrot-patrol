@@ -325,6 +325,96 @@ test('--ignore-url combines with config ignorePatterns to skip external URLs', a
   assert.deepEqual(JSON.parse(out).findings.map((f) => f.status), ['skipped', 'skipped', 'ok']);
 });
 
+// fetchImpl stub whose calls stay in flight on deferred promises (released on a
+// later macrotask), recording the peak number of simultaneous calls.
+function trackingFetch() {
+  const state = { inFlight: 0, peak: 0, calls: 0 };
+  state.fetchImpl = async () => {
+    state.calls++;
+    state.peak = Math.max(state.peak, ++state.inFlight);
+    let resolve;
+    const deferred = new Promise((r) => { resolve = r; });
+    setImmediate(resolve);
+    await deferred;
+    state.inFlight--;
+    return { status: 200, body: null };
+  };
+  return state;
+}
+
+const SIX_URLS = Array.from({ length: 6 }, (_, i) => `[l${i}](https://example.com/p${i})`).join('\n') + '\n';
+
+test('parseCliArgs returns maxConcurrency and quiet', () => {
+  const opts = parseCliArgs(['--max-concurrency', '3', '--quiet']);
+  assert.equal(opts.maxConcurrency, 3);
+  assert.equal(opts.quiet, true);
+  assert.ok(opts.explicit.has('maxConcurrency'));
+  const defaults = parseCliArgs([]);
+  assert.equal(defaults.maxConcurrency, undefined);
+  assert.equal(defaults.quiet, false);
+});
+
+test('--max-concurrency caps in-flight external requests', async (t) => {
+  const dir = await fixture(t, { 'index.md': SIX_URLS });
+  const tracker = trackingFetch();
+  const { code } = await run([dir, '--max-concurrency', '2'], { fetchImpl: tracker.fetchImpl });
+  assert.equal(code, 0);
+  assert.equal(tracker.calls, 6);
+  assert.equal(tracker.peak, 2);
+});
+
+test('invalid --max-concurrency values exit 2 with stderr message', async () => {
+  for (const value of ['0', '-1', '1.5', 'abc', '']) {
+    const { code, out, err } = await run([`--max-concurrency=${value}`, '--offline']);
+    assert.equal(code, 2, value);
+    assert.equal(out, '');
+    assert.match(err, /--max-concurrency/, value);
+  }
+});
+
+test('config maxConcurrency is used; explicit flag overrides it', async (t) => {
+  const dir = await fixture(t, { '.linkrotpatrol.json': JSON.stringify({ maxConcurrency: 1 }), 'index.md': SIX_URLS });
+  const viaConfig = trackingFetch();
+  assert.equal((await run([dir], { fetchImpl: viaConfig.fetchImpl })).code, 0);
+  assert.equal(viaConfig.peak, 1);
+  const viaFlag = trackingFetch();
+  assert.equal((await run([dir, '--max-concurrency', '3'], { fetchImpl: viaFlag.fetchImpl })).code, 0);
+  assert.equal(viaFlag.peak, 3);
+});
+
+test('--quiet writes nothing on a clean run', async (t) => {
+  const dir = await fixture(t, { 'index.md': '[a](a.md)\n', 'a.md': '# A\n' });
+  const { code, out, err } = await run([dir, '--offline', '--quiet']);
+  assert.equal(code, 0);
+  assert.equal(out, '');
+  assert.equal(err, '');
+});
+
+test('--quiet still prints the normal report when links are broken', async (t) => {
+  const dir = await fixture(t, { 'index.md': '[a](a.md)\n[gone](missing.md)\n', 'a.md': '' });
+  const quiet = await run([dir, '--offline', '--quiet']);
+  const normal = await run([dir, '--offline']);
+  assert.equal(quiet.code, 1);
+  assert.equal(quiet.out, normal.out);
+  assert.match(quiet.out, /BROKEN {2}missing\.md/);
+});
+
+test('--quiet with warnings only: silent by default, reported with --strict', async (t) => {
+  const dir = await fixture(t, { 'index.md': '# Home\n', 'page.html': HEAD(), 'favicon.ico': '' });
+  const lax = await run([dir, '--offline', '--social', '--quiet']);
+  assert.equal(lax.code, 0);
+  assert.equal(lax.out, '');
+  const strict = await run([dir, '--offline', '--social', '--quiet', '--strict']);
+  assert.equal(strict.code, 1);
+  assert.match(strict.out, /WARN {4}twitter:card/);
+});
+
+test('--help documents --max-concurrency and --quiet', async () => {
+  const { out } = await run(['--help']);
+  assert.ok(out.includes('--max-concurrency <n>'));
+  assert.ok(out.includes('--quiet'));
+});
+
 test('parseCliArgs reads repeatable --public-dir and marks it explicit', () => {
   const opts = parseCliArgs(['--public-dir', 'public', '--public-dir=static']);
   assert.deepEqual(opts.publicDir, ['public', 'static']);
