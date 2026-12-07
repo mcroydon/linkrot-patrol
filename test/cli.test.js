@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseCliArgs, runCli, UsageError } from '../src/cli.js';
+import { checkLocalLinks } from '../src/local-check.js';
+import { formatText } from '../src/report.js';
 
 const HEAD = (extra = '') => [
   '<html><head>',
@@ -64,7 +66,7 @@ test('parseCliArgs reads every option', () => {
 test('parseCliArgs rejects invalid usage', () => {
   for (const argv of [
     ['--format', 'xml'], ['--timeout', 'abc'], ['--timeout', '0'], ['--timeout', '-5'],
-    ['--bogus'], ['a', 'b'], ['--base-url', 'not a url'], ['--base-url', 'ftp://x.test/'], ['--format'],
+    ['--bogus'], ['--base-url', 'not a url'], ['--base-url', 'ftp://x.test/'], ['--format'],
   ]) {
     assert.throws(() => parseCliArgs(argv), UsageError, argv.join(' '));
   }
@@ -83,11 +85,97 @@ test('invalid usage exits 2 with message on stderr', async () => {
   assert.match(err, /invalid --format "yaml"/);
 });
 
-test('missing directory exits 2', async (t) => {
-  const dir = await fixture(t, {});
-  const { code, err } = await run(['nope', '--offline'], { cwd: dir });
-  assert.equal(code, 2);
-  assert.match(err, /not a directory: nope/);
+test('parseCliArgs collects every positional into targets; dir is the first', () => {
+  assert.deepEqual(parseCliArgs([]).targets, ['.']);
+  const opts = parseCliArgs(['README.md', '--offline', 'docs/guide.md', 'site']);
+  assert.deepEqual(opts.targets, ['README.md', 'docs/guide.md', 'site']);
+  assert.equal(opts.dir, 'README.md');
+});
+
+test('missing target or unsupported file type exits 2', async (t) => {
+  const dir = await fixture(t, { 'notes.txt': 'hi\n', 'index.md': '# ok\n' });
+  const missing = await run(['index.md', 'nope', '--offline'], { cwd: dir });
+  assert.deepEqual([missing.code, missing.out, missing.err], [2, '', 'linkrot-patrol: no such file or directory: nope\n']);
+  const txt = await run(['notes.txt', '--offline'], { cwd: dir });
+  assert.deepEqual([txt.code, txt.out, txt.err], [2, '', 'linkrot-patrol: unsupported file type: notes.txt\n']);
+});
+
+test('a single Markdown file target reports only its links, relative to cwd', async (t) => {
+  const dir = await fixture(t, {
+    'docs/guide.md': '[a](a.md)\n[gone](missing.md)\n', 'docs/a.md': '# A\n', 'README.md': '[x](nope.md)\n',
+  });
+  const { code, out } = await run(['docs/guide.md', '--offline', '--format', 'json'], { cwd: dir });
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.file, f.line, f.target, f.status, f.reason]), [
+    ['docs/guide.md', 1, 'a.md', 'ok', null],
+    ['docs/guide.md', 2, 'missing.md', 'broken', 'file not found: docs/missing.md'],
+  ]);
+});
+
+test('file and directory targets are de-duplicated and sorted', async (t) => {
+  const dir = await fixture(t, {
+    'b.md': '[a](a.md)\n', 'a.md': '[b](b.md)\n', 'docs/x.md': '[a](../a.md)\n', 'docs/node_modules/y.md': '[z](z.md)\n',
+    'other.md': '[gone](missing.md)\n',
+  });
+  const { code, out } = await run(['b.md', 'docs', 'a.md', 'docs/x.md', './a.md', '--offline', '--format', 'json'], { cwd: dir });
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.file, f.target]),
+    [['a.md', 'b.md'], ['b.md', 'a.md'], ['docs/x.md', '../a.md']]);
+});
+
+test('file targets resolve anchors in non-targeted files', async (t) => {
+  const dir = await fixture(t, {
+    'guide.md': '[ok](other.md#intro)\n[bad](other.md#nope)\n[home](/site/)\n',
+    'other.md': '# Intro\n[x](missing.md)\n',
+    'site/index.html': '<p>home</p>',
+  });
+  const { code, out } = await run(['guide.md', '--offline', '--format', 'json'], { cwd: dir });
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.file, f.target, f.status, f.reason]), [
+    ['guide.md', 'other.md#intro', 'ok', null],
+    ['guide.md', 'other.md#nope', 'broken', 'anchor #nope not found in other.md'],
+    ['guide.md', '/site/', 'ok', null],
+  ]);
+});
+
+test('a lone directory target keeps the directory as root (output unchanged)', async (t) => {
+  const dir = await fixture(t, {
+    'site/index.md': '[a](sub/a.md#a)\n[abs](/sub/a.md)\n[gone](missing.md)\n', 'site/sub/a.md': '# A\n[up](../index.md)\n',
+  });
+  const expected = formatText(await checkLocalLinks(path.join(dir, 'site')), { onlyFailures: false });
+  for (const [argv, cwd] of [[['site'], dir], [['.'], path.join(dir, 'site')], [[path.join(dir, 'site')], dir]]) {
+    const { code, out } = await run([...argv, '--offline'], { cwd });
+    assert.equal(code, 1);
+    assert.equal(out, expected);
+  }
+  assert.match(expected, /(^|\n)index\.md\n/);
+  assert.match(expected, /sub\/a\.md\n/);
+});
+
+test('external refs from file targets are passed to fetchImpl', async (t) => {
+  const dir = await fixture(t, {
+    'README.md': '[a](https://example.com/a)\n',
+    'docs/page.html': '<a href="https://example.com/b">b</a>',
+    'docs/skip.md': '[c](https://example.com/c)\n',
+  });
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { status: 200, body: null }; };
+  const { code, out } = await run(['docs/page.html', 'README.md', '--format', 'json'], { cwd: dir, fetchImpl });
+  assert.equal(code, 0);
+  assert.deepEqual(calls.sort(), ['https://example.com/a', 'https://example.com/b']);
+  assert.deepEqual(JSON.parse(out).findings.map((f) => [f.file, f.target]),
+    [['README.md', 'https://example.com/a'], ['docs/page.html', 'https://example.com/b']]);
+});
+
+test('--social runs only on directory targets', async (t) => {
+  // With cwd as root, /favicon.ico resolves to the top-level file.
+  const dir = await fixture(t, {
+    'site/page.html': HEAD().replace('index.md', 'page.html'), 'site/favicon.ico': '', 'favicon.ico': '',
+  });
+  const fileOnly = await run(['site/page.html', '--offline', '--social', '--strict'], { cwd: dir });
+  assert.equal(fileOnly.code, 0);
+  const mixed = await run(['site/page.html', 'site', '--offline', '--social', '--format', 'json'], { cwd: dir });
+  assert.ok(JSON.parse(mixed.out).findings.some((f) => f.file === 'site/page.html' && f.status === 'warning'));
 });
 
 test('clean offline run exits 0 (text format, relative to cwd)', async (t) => {

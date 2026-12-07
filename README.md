@@ -20,13 +20,21 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
 ## CLI usage
 
 ```sh
-npx linkrot-patrol [dir] [options]
+npx linkrot-patrol [path...] [options]
 ```
 
-`dir` defaults to the current directory. Examples:
+Each `path` is a directory (walked recursively) or a single Markdown/HTML file;
+it defaults to the current directory. With a single directory, that directory
+is the project root (`dir` below). With files or several paths, the current
+directory is the root: config is loaded from it and reported `file` paths are
+relative to it. Only the given documents are scanned, but their links still
+resolve against the whole tree (anchors in other files, `index.html`,
+`--public-dir`). `--social` and `--sitemap` only run on directory targets.
+Examples:
 
 ```sh
 linkrot-patrol docs --offline              # local links only
+linkrot-patrol README.md docs/guide.md --offline   # just these files (e.g. in a pre-commit hook)
 linkrot-patrol site --social --base-url https://example.com
 linkrot-patrol . --format markdown --only-failures > report.md
 linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.svg -> public/favicon.svg
@@ -85,7 +93,7 @@ In Markdown, directives inside fenced code blocks or code spans have no effect.
 | --- | --- |
 | `0` | No broken links |
 | `1` | Broken links found (or warnings, with `--strict`) |
-| `2` | Invalid usage: unknown flag, bad option value, or `dir` is not a directory |
+| `2` | Invalid usage: unknown flag, bad option value, a missing path, or a file that is not Markdown/HTML |
 
 ### Output formats
 
