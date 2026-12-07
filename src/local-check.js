@@ -30,17 +30,18 @@ export function documentKind(file) {
  * `apps/story/index.html` or `docs/**` — see ignore.js; default node_modules/.git),
  * `extensions` (fallback extensions for extension-less links, e.g. ['.html']),
  * `publicDir` (path or array of paths, relative to `root`, searched for local
- * targets that do not exist at their direct location — e.g. Vite's `public/`).
+ * targets that do not exist at their direct location — e.g. Vite's `public/`),
+ * `files` (absolute document paths: scan only these for links instead of
+ * walking `root`; targets still resolve against the whole filesystem).
  * Returns findings `{ file, line, target, status, reason }` where status is
  * 'ok', 'broken', or 'skipped' (anchor could not be verified). External URLs
  * (any scheme, or protocol-relative `//host`) are not reported.
  */
 export async function checkLocalLinks(root, options = {}) {
   const rootDir = path.resolve(root);
-  const ignore = createIgnoreMatcher(options.ignore ?? DEFAULT_IGNORE);
   const extensions = options.extensions ?? [];
   const publicDirs = resolvePublicDirs(rootDir, options.publicDir);
-  const files = (await walk(rootDir, ignore, [])).sort((a, b) => compare(relative(rootDir, a), relative(rootDir, b)));
+  const files = await expandTargets(rootDir, options.files ?? [rootDir], { ignore: options.ignore });
   const cache = new Map();
   const load = (abs) => cache.get(abs) ?? cache.set(abs, loadDocument(abs)).get(abs);
   const findings = [];
@@ -90,6 +91,23 @@ export function parseHtml(source) {
     }
   }
   return { refs, ids };
+}
+
+/**
+ * Expand file/directory `targets` (resolved against `root`) into a de-duplicated
+ * list of absolute document paths sorted by root-relative POSIX path. Directories
+ * are walked with the `ignore` matcher (paths relative to `root`); files are kept as given.
+ */
+export async function expandTargets(root, targets, options = {}) {
+  const rootDir = path.resolve(root);
+  const ignore = createIgnoreMatcher(options.ignore ?? DEFAULT_IGNORE);
+  const out = [];
+  for (const target of targets) {
+    const abs = path.resolve(rootDir, target);
+    if ((await statOrNull(abs))?.isDirectory()) await walk(abs, ignore, out, rootDir);
+    else out.push(abs);
+  }
+  return [...new Set(out)].sort((a, b) => compare(relative(rootDir, a), relative(rootDir, b)));
 }
 
 async function walk(dir, isIgnored, out, rootDir = dir) {

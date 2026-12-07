@@ -2,13 +2,15 @@
 // social-card, and report modules together. `runCli` never calls
 // `process.exit`, so tests can drive it in-process.
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
-import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
-import { checkLocalLinks, documentKind, parseHtml, withoutIgnored } from './local-check.js';
+import { toPosixRelative } from './ignore.js';
+import {
+  checkLocalLinks, documentKind, expandTargets, parseHtml, resolvePublicDirs, withoutIgnored,
+} from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
 import { formatSarif } from './sarif.js';
@@ -20,9 +22,12 @@ const FORMATTERS = {
   text: formatText, json: formatJson, markdown: formatMarkdown, github: formatGithub, sarif: formatSarif,
 };
 
-export const USAGE = `Usage: linkrot-patrol [dir] [options]
+export const USAGE = `Usage: linkrot-patrol [path...] [options]
 
-Check Markdown and HTML files under [dir] (default ".") for broken links.
+Check Markdown and HTML files for broken links. Each path is a directory
+(walked recursively) or a single .md/.html file; default ".". With one
+directory, paths are relative to it ([dir] below); otherwise to the cwd.
+Example: linkrot-patrol README.md docs/guide.md --offline
 
 Options:
   --format <text|json|markdown|github|sarif>
@@ -95,7 +100,6 @@ export function parseCliArgs(argv) {
   }
   if (values.config !== undefined && values.config.trim() === '') throw new UsageError('--config requires a path');
   if (values['public-dir']?.some((d) => d.trim() === '')) throw new UsageError('--public-dir requires a path');
-  if (positionals.length > 1) throw new UsageError(`expected at most one directory, got ${positionals.length}`);
   if (!Object.hasOwn(FORMATTERS, values.format)) {
     throw new UsageError(`invalid --format "${values.format}" (expected text, json, markdown, github, or sarif)`);
   }
@@ -103,8 +107,10 @@ export function parseCliArgs(argv) {
   const maxConcurrency = positiveInt(values['max-concurrency'], '--max-concurrency', 'a positive integer');
   const baseUrl = values['base-url'];
   if (baseUrl !== undefined && !isHttpUrl(baseUrl)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
+  const targets = positionals.length ? positionals : ['.'];
   return {
-    dir: positionals[0] ?? '.',
+    dir: targets[0],
+    targets,
     format: values.format,
     offline: values.offline,
     social: values.social,
@@ -159,12 +165,23 @@ export async function runCli(argv = [], io = {}) {
     return 0;
   }
   const cwd = io.cwd ?? process.cwd();
-  const root = path.resolve(cwd, opts.dir);
-  const info = await stat(root).catch(() => null);
-  if (!info?.isDirectory()) {
-    stderr.write(`linkrot-patrol: not a directory: ${opts.dir}\n`);
-    return 2;
+  const targets = [];
+  for (const target of opts.targets) {
+    const abs = path.resolve(cwd, target);
+    const info = await stat(abs).catch(() => null);
+    if (!info) {
+      stderr.write(`linkrot-patrol: no such file or directory: ${target}\n`);
+      return 2;
+    }
+    if (!info.isDirectory() && !(info.isFile() && documentKind(abs))) {
+      stderr.write(`linkrot-patrol: unsupported file type: ${target}\n`);
+      return 2;
+    }
+    targets.push({ abs, isDir: info.isDirectory() });
   }
+  // A lone directory target stays the project root; otherwise paths are relative to cwd.
+  const loneDir = targets.length === 1 && targets[0].isDir;
+  const root = loneDir ? targets[0].abs : cwd;
 
   try {
     const fileConfig = await loadConfig(root, opts.config === undefined ? undefined : path.resolve(cwd, opts.config));
@@ -178,19 +195,23 @@ export async function runCli(argv = [], io = {}) {
     return 2;
   }
 
-  const findings = await checkLocalLinks(root, { ignore: opts.ignore, publicDir: opts.publicDir });
+  const files = loneDir ? undefined : await expandTargets(root, targets.map((t) => t.abs), { ignore: opts.ignore });
+  const findings = await checkLocalLinks(root, { ignore: opts.ignore, publicDir: opts.publicDir, files });
   if (!opts.offline) {
-    const refs = await collectExternalRefs(root, opts.ignore);
+    const refs = await collectExternalRefs(root, opts.ignore, files);
     findings.push(...await checkExternalLinks(refs, {
       timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
       checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl,
     }));
   }
-  if (opts.social) {
-    findings.push(...await auditSocialCards(root, { ignore: opts.ignore, baseUrl: opts.baseUrl, publicDir: opts.publicDir }));
-  }
-  if (opts.sitemap) {
-    findings.push(...await auditSitemap(root, { baseUrl: opts.baseUrl }));
+  // Social-card and sitemap audits only run on directory targets; their
+  // findings are re-rooted so `file` stays relative to the project root.
+  const publicDir = resolvePublicDirs(root, opts.publicDir);
+  for (const dir of new Set(targets.filter((t) => t.isDir).map((t) => t.abs))) {
+    const audits = [];
+    if (opts.social) audits.push(...await auditSocialCards(dir, { ignore: opts.ignore, baseUrl: opts.baseUrl, publicDir }));
+    if (opts.sitemap) audits.push(...await auditSitemap(dir, { baseUrl: opts.baseUrl }));
+    findings.push(...audits.map((f) => (dir === root ? f : { ...f, file: toPosixRelative(root, path.join(dir, f.file)) })));
   }
 
   const failed = hasFailures(findings, { strict: opts.strict });
@@ -201,23 +222,12 @@ export async function runCli(argv = [], io = {}) {
 
 export class UsageError extends Error {}
 
-// Gather `{ file, line, target }` for every http(s) link in Markdown/HTML files.
-async function collectExternalRefs(rootDir, ignoreNames) {
-  const isIgnored = createIgnoreMatcher(ignoreNames);
-  const files = [];
-  const walk = async (dir) => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (isIgnored(toPosixRelative(rootDir, full))) continue;
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && documentKind(full)) files.push(full);
-    }
-  };
-  await walk(rootDir);
-  const rel = (abs) => path.relative(rootDir, abs).split(path.sep).join('/');
-  files.sort((a, b) => (rel(a) < rel(b) ? -1 : rel(a) > rel(b) ? 1 : 0));
+// Gather `{ file, line, target }` for every http(s) link in Markdown/HTML files
+// under `rootDir`, or only in `files` (absolute paths) when given.
+async function collectExternalRefs(rootDir, ignoreNames, files) {
+  const rel = (abs) => toPosixRelative(rootDir, abs);
   const refs = [];
-  for (const abs of files) {
+  for (const abs of await expandTargets(rootDir, files ?? [rootDir], { ignore: ignoreNames })) {
     const source = await readFile(abs, 'utf8').catch(() => null);
     if (source === null) continue;
     const kind = documentKind(abs);
