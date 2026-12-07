@@ -9,7 +9,7 @@ import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { toPosixRelative } from './ignore.js';
 import {
-  checkLocalLinks, documentKind, expandTargets, parseHtml, resolvePublicDirs, withoutIgnored,
+  checkLocalLinks, documentKind, expandTargets, parseHtml, resolveAgainstBase, resolvePublicDirs, withoutIgnored,
 } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
@@ -239,11 +239,14 @@ async function collectExternalRefs(rootDir, ignoreNames, files) {
     const source = await readFile(abs, 'utf8').catch(() => null);
     if (source === null) continue;
     const kind = documentKind(abs);
-    const found = kind === 'html'
-      ? parseHtml(source).refs
+    const html = kind === 'html' ? parseHtml(source) : null;
+    const found = html
+      ? html.refs
       : parseMarkdown(source).links.map((l) => ({ target: l.url, line: l.line }));
     for (const ref of withoutIgnored(found, source, kind)) {
-      if (/^https?:\/\//i.test(ref.target.trim())) refs.push({ file: rel(abs), line: ref.line, target: ref.target });
+      // Relative HTML refs under an absolute http(s) <base href> become external URLs.
+      const target = html ? resolveAgainstBase(ref.target, html.base) : ref.target;
+      if (/^https?:\/\//i.test(target.trim())) refs.push({ file: rel(abs), line: ref.line, target });
     }
   }
   return refs;

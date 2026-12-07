@@ -208,6 +208,23 @@ test('external refs from file targets are passed to fetchImpl', async (t) => {
     [['README.md', 'https://example.com/a'], ['docs/page.html', 'https://example.com/b']]);
 });
 
+test('relative refs under an absolute http(s) <base href> are checked as external URLs', async (t) => {
+  const dir = await fixture(t, {
+    'page.html': '<base href="https://example.com/docs/">\n<img src="img/a.png"> <a href="#top">t</a>\n',
+    'notes.md': '<base href="https://example.com/">\n[x](missing.md)\n',
+  });
+  const offline = await run(['--offline', '--format', 'json'], { cwd: dir });
+  assert.deepEqual(JSON.parse(offline.out).findings.map((f) => [f.file, f.target, f.status]),
+    [['notes.md', 'missing.md', 'broken'], ['page.html', '#top', 'ok']]);
+
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { status: 200, body: null }; };
+  const online = await run(['page.html', '--format', 'json'], { cwd: dir, fetchImpl });
+  assert.equal(online.code, 0);
+  assert.deepEqual(calls, ['https://example.com/docs/img/a.png']);
+  assert.ok(JSON.parse(online.out).findings.some((f) => f.target === 'https://example.com/docs/img/a.png' && f.line === 2));
+});
+
 test('--social runs only on directory targets', async (t) => {
   // With cwd as root, /favicon.ico resolves to the top-level file.
   const dir = await fixture(t, {
