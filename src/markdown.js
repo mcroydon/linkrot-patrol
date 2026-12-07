@@ -35,7 +35,12 @@ export function createSlugger() {
   return { slug, reset: () => void (seen = new Map()) };
 }
 
-/** Parse Markdown into { links, definitions, headings }, each with 1-based `line`. */
+/**
+ * Parse Markdown into { links, definitions, headings, undefinedReferences }, each
+ * with 1-based `line`. `undefinedReferences` lists full `[text][label]` and
+ * collapsed `[text][]` references (links or images) whose normalized label has
+ * no definition, as `{ label, text, line, column }`; shortcut `[text]` is not reported.
+ */
 export function parseMarkdown(source) {
   const raw = String(source ?? '');
   const lines = (raw.startsWith(BOM) ? raw.slice(1) : raw).split(/\r\n|\r|\n/);
@@ -77,10 +82,13 @@ export function parseMarkdown(source) {
     scan.push(idx);
   });
 
-  const links = [];
-  for (const idx of scan) scanInline(lines[idx], idx + 1, 0, defs, links);
+  const links = [], undefinedReferences = [];
+  for (const idx of scan) scanInline(lines[idx], idx + 1, 0, defs, links, undefinedReferences);
   links.sort((a, b) => a.line - b.line || a.column - b.column);
-  return { links, definitions, headings };
+  undefinedReferences.sort((a, b) => a.line - b.line || a.column - b.column);
+  // Non-enumerable so the established `{ links, definitions, headings }` shape
+  // (and deep-equality checks against it) is unchanged.
+  return Object.defineProperty({ links, definitions, headings }, 'undefinedReferences', { value: undefinedReferences });
 }
 
 export const extractLinks = (source) => parseMarkdown(source).links;
@@ -153,21 +161,25 @@ function parseParenTarget(text, start) {
 function resolveTarget(text, open, close, defs) {
   const target = text[close + 1] === '(' && parseParenTarget(text, close + 1);
   if (target) return target;
-  let label = text.slice(open + 1, close), end = close + 1;
+  let label = text.slice(open + 1, close), end = close + 1, explicit = false;
   if (text[close + 1] === '[') {
     const c2 = findClosingBracket(text, close + 1);
     if (c2 !== -1) {
       const id = text.slice(close + 2, c2);
       if (id.trim()) label = id; // `[text][]` (collapsed) falls back to the text
       end = c2 + 1;
+      explicit = true;
     }
   }
   const key = normalizeLabel(label);
   const def = defs.get(key);
-  return def ? { url: def.url, end, reference: key, definitionLine: def.line } : null;
+  if (def) return { url: def.url, end, reference: key, definitionLine: def.line };
+  // Only full/collapsed forms are reported; `^`-prefixed labels are GFM footnotes.
+  return explicit && key && !key.startsWith('^') ? { missing: key, end } : null;
 }
 
-function scanInline(text, line, offset, defs, out) {
+function scanInline(text, line, offset, defs, out, undef) {
+  let undefUntil = 0; // brackets inside an already-reported undefined reference are not re-reported
   for (let i = 0; i < text.length;) {
     const c = text[i];
     if (c === '\\') { i += 2; continue; }
@@ -186,13 +198,18 @@ function scanInline(text, line, offset, defs, out) {
       const open = image ? i + 1 : i;
       const close = findClosingBracket(text, open);
       const target = close === -1 ? null : resolveTarget(text, open, close, defs);
-      if (target) {
+      if (target?.missing) {
+        if (i >= undefUntil) {
+          undef.push({ label: target.missing, text: text.slice(open + 1, close), line, column: offset + i + 1 });
+          undefUntil = target.end;
+        }
+      } else if (target) {
         const inner = text.slice(open + 1, close);
         const type = image ? 'image' : target.reference ? 'reference' : 'inline';
         const link = { type, text: inner, url: target.url, line, column: offset + i + 1 };
         if (target.reference) Object.assign(link, { reference: target.reference, definitionLine: target.definitionLine });
         out.push(link);
-        if (!image) scanInline(inner, line, offset + open + 1, defs, out); // badges: [![img](src)](href)
+        if (!image) scanInline(inner, line, offset + open + 1, defs, out, undef); // badges: [![img](src)](href)
         i = target.end;
         continue;
       }

@@ -22,6 +22,7 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
 - **Standalone `.css` stylesheets**: `url(...)` and `@import` references resolve
   relative to the stylesheet's own directory (root-relative `/...` refs resolve
   against the site root, then `--public-dir`). Comments and `data:` URIs are skipped.
+- Markdown reference links (`[text][label]`) whose label has no definition.
 - **External links** (`http://` / `https://`) via the built-in `fetch`, with
   de-duplication, bounded concurrency, timeouts, and retries. Retries on 429/503
   honor a `Retry-After` header (seconds or HTTP-date, capped at 30s); a link that

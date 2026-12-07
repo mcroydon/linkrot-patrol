@@ -55,6 +55,8 @@ export async function checkLocalLinks(root, options = {}) {
       const result = await checkReference(ref.target, abs, { rootDir, extensions, load, publicDirs, base: doc.base });
       if (result) findings.push({ file: relative(rootDir, abs), line: ref.line, target: ref.target, ...result });
     }
+    // Markdown reference links whose label has no definition (no network needed).
+    for (const p of doc.problems ?? []) findings.push({ file: relative(rootDir, abs), ...p });
   }
   return findings;
 }
@@ -220,7 +222,13 @@ async function loadDocument(abs) {
   const html = parseHtml(maskMarkdownCode(source));
   const refs = [...md.links.map((l) => ({ target: l.url, line: l.line, column: l.column })), ...html.refs]
     .sort((a, b) => a.line - b.line || a.column - b.column);
-  return { kind, refs: withoutIgnored(refs, source, kind), anchors: new Set([...md.headings.map((h) => h.slug), ...html.ids]) };
+  const problems = md.undefinedReferences.map(({ label, line }) => ({
+    line, target: `[${label}]`, status: 'broken', reason: `undefined reference label "${label}"`,
+  }));
+  return {
+    kind, refs: withoutIgnored(refs, source, kind), problems: withoutIgnored(problems, source, kind),
+    anchors: new Set([...md.headings.map((h) => h.slug), ...html.ids]),
+  };
 }
 
 /** Drop refs on lines suppressed by inline `linkrot-ignore` directives. */
