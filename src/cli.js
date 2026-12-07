@@ -57,6 +57,8 @@ Options:
                                  [dir] (e.g. apps/story/index.html, docs/**),
                                  to skip (repeatable)
   --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
+  --accept-status <code>         Treat this final HTTP status (100-999, e.g. 403 or
+                                 999) as ok for external links (repeatable)
   --sitemap                      Audit <dir>/sitemap.xml (local pages checked with --base-url)
   --feeds                        Audit RSS/Atom feeds (<dir>/feed.xml, rss.xml, atom.xml,
                                  index.xml); URLs under --base-url must exist locally
@@ -73,7 +75,7 @@ const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
   'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects', feeds: 'feeds',
-  cache: 'cache', 'cache-ttl': 'cacheTtl',
+  cache: 'cache', 'cache-ttl': 'cacheTtl', 'accept-status': 'acceptStatus',
 };
 
 const OPTIONS = {
@@ -92,6 +94,7 @@ const OPTIONS = {
   quiet: { type: 'boolean', default: false },
   ignore: { type: 'string', multiple: true, default: [] },
   'ignore-url': { type: 'string', multiple: true, default: [] },
+  'accept-status': { type: 'string', multiple: true },
   sitemap: { type: 'boolean', default: false },
   feeds: { type: 'boolean', default: false },
   config: { type: 'string' },
@@ -122,6 +125,13 @@ export function parseCliArgs(argv) {
   if (values.cache !== undefined && values.cache.trim() === '') throw new UsageError('--cache requires a path');
   const cacheTtl = positiveInt(values['cache-ttl'], '--cache-ttl', 'a positive integer number of seconds')
     ?? DEFAULT_CACHE_TTL_SECONDS;
+  const acceptStatus = values['accept-status']?.map((raw) => {
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw.trim()) || n < 100 || n > 999) {
+      throw new UsageError(`invalid --accept-status "${raw}" (expected an integer HTTP status from 100 to 999)`);
+    }
+    return n;
+  });
   const baseUrl = values['base-url'];
   if (baseUrl !== undefined && !isHttpUrl(baseUrl)) throw new UsageError(`invalid --base-url "${baseUrl}"`);
   const targets = positionals.length ? positionals : ['.'];
@@ -143,6 +153,7 @@ export function parseCliArgs(argv) {
     quiet: values.quiet,
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
     ignorePatterns: values['ignore-url'],
+    acceptStatus,
     sitemap: values.sitemap,
     feeds: values.feeds,
     config: values.config,
@@ -230,7 +241,7 @@ export async function runCli(argv = [], io = {}) {
   const cache = cacheFile ? await loadCache(cacheFile, { now: now(), ttlSeconds: opts.cacheTtl }) : undefined;
   const httpOptions = {
     timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
-    checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl, cache, now,
+    checkRedirects: opts.checkRedirects, acceptStatus: opts.acceptStatus, fetchImpl: io.fetchImpl, cache, now,
   };
   if (!opts.offline) {
     const refs = await collectExternalRefs(root, opts.ignore, files);

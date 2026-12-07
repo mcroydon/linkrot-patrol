@@ -70,6 +70,10 @@ inputs:
     description: Comma-separated substrings; external URLs containing any are skipped.
     required: false
     default: ''
+  accept-status:
+    description: Comma- or newline-separated HTTP status codes (100-999, e.g. 403, 999) treated as ok for external links.
+    required: false
+    default: ''
   config:
     description: Path to a config file (default <path>/.linkrotpatrol.json if present).
     required: false
@@ -101,6 +105,7 @@ runs:
         LRP_PUBLIC_DIR: ${{ inputs.public-dir }}
         LRP_IGNORE: ${{ inputs.ignore }}
         LRP_IGNORE_URL: ${{ inputs.ignore-url }}
+        LRP_ACCEPT_STATUS: ${{ inputs.accept-status }}
         LRP_CONFIG: ${{ inputs.config }}
         LRP_ARGS: ${{ inputs.args }}
       # Inputs are passed via env (never interpolated into the script) to avoid shell injection.
@@ -135,6 +140,11 @@ runs:
         for item in "${items[@]}"; do
           item="$(trim "$item")"
           if [ -n "$item" ]; then cli+=(--ignore-url "$item"); fi
+        done
+        IFS=',' read -ra items <<< "$(printf '%s' "$LRP_ACCEPT_STATUS" | tr '\n' ',')"
+        for item in "${items[@]}"; do
+          item="$(trim "$item")"
+          if [ -n "$item" ]; then cli+=(--accept-status "$item"); fi
         done
         read -ra extra <<< "$LRP_ARGS"
         if [ "${#extra[@]}" -gt 0 ]; then cli+=("${extra[@]}"); fi

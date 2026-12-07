@@ -595,6 +595,42 @@ test('config maxConcurrency is used; explicit flag overrides it', async (t) => {
   assert.equal(viaFlag.peak, 3);
 });
 
+test('parseCliArgs reads repeatable --accept-status and marks it explicit', () => {
+  const opts = parseCliArgs(['--accept-status', '403', '--accept-status=999']);
+  assert.deepEqual(opts.acceptStatus, [403, 999]);
+  assert.ok(opts.explicit.has('acceptStatus'));
+  assert.equal(parseCliArgs([]).acceptStatus, undefined);
+  assert.match(USAGE, /--accept-status <code>/);
+});
+
+test('invalid --accept-status values exit 2 with stderr message', async () => {
+  for (const value of ['abc', '42', '1000', '403.5', '']) {
+    const { code, out, err } = await run([`--accept-status=${value}`, '--offline']);
+    assert.equal(code, 2, value);
+    assert.equal(out, '');
+    assert.match(err, /invalid --accept-status/, value);
+  }
+});
+
+test('--accept-status (or config acceptStatus) makes matching external statuses ok; the flag beats config', async (t) => {
+  const dir = await fixture(t, {
+    '.linkrotpatrol.json': JSON.stringify({ acceptStatus: [999] }),
+    'index.md': '[a](https://bot.test/a)\n[b](https://li.test/b)\n',
+  });
+  const fetchImpl = async (url) => ({ status: url.includes('bot.test') ? 403 : 999, body: null });
+  const viaConfig = await run([dir, '--format', 'json'], { fetchImpl });
+  assert.equal(viaConfig.code, 1);
+  const byTarget = (out) => Object.fromEntries(JSON.parse(out).findings.map((f) => [f.target, [f.status, f.reason]]));
+  assert.deepEqual(byTarget(viaConfig.out), {
+    'https://bot.test/a': ['broken', 'HTTP 403'], 'https://li.test/b': ['ok', 'accepted status 999'],
+  });
+  const viaFlag = await run([dir, '--format', 'json', '--accept-status', '403'], { fetchImpl });
+  assert.equal(viaFlag.code, 1);
+  assert.deepEqual(byTarget(viaFlag.out), {
+    'https://bot.test/a': ['ok', 'accepted status 403'], 'https://li.test/b': ['broken', 'HTTP 999'],
+  });
+});
+
 test('--quiet writes nothing on a clean run', async (t) => {
   const dir = await fixture(t, { 'index.md': '[a](a.md)\n', 'a.md': '# A\n' });
   const { code, out, err } = await run([dir, '--offline', '--quiet']);

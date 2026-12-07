@@ -69,6 +69,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--quiet` | Print nothing (and exit `0`) when there are no failures; failures are reported as usual |
 | `--ignore <pattern>` | File/directory to skip; repeatable (`node_modules` and `.git` are always skipped). A bare name (`dist`) matches at any depth; an entry with a `/` is a path relative to `[dir]` (`apps/story/index.html`) and may use `*`, `?`, and `**` globs (`examples/01-*/**`, `docs/**/*.draft.md`) |
 | `--ignore-url <pattern>` | Skip external URLs containing `<pattern>`; repeatable. Config key: `ignorePatterns` |
+| `--accept-status <code>` | Treat an external link whose final HTTP status is `<code>` (an integer from 100 to 999) as `ok` with reason `accepted status <code>`, e.g. `403` for bot protection or `999` for LinkedIn; repeatable. Unlike `--ignore-url`, the URL is still fetched, so network errors and other statuses are still reported. Accepted statuses are never retried; with `--check-redirects` they apply only to the final non-redirect response. Config key: `acceptStatus` (array of integers, e.g. `[403, 999]`); an explicit flag replaces the config value |
 | `--sitemap` | Audit `<dir>/sitemap.xml` (local pages are checked with `--base-url`) |
 | `--feeds` | Audit RSS 2.0 / Atom feeds at `<dir>/feed.xml`, `rss.xml`, `atom.xml`, and `index.xml`: channel/item `<link>`s, permalink `<guid>`s, and enclosures (RSS), or `alternate`/`enclosure` `<link href>`s (Atom). Invalid URLs are `broken`; relative URLs are `warning` (feed readers need absolute URLs); a file whose root is neither `<rss>` nor `<feed>` is a `warning`. With `--base-url`, URLs under it must map to a local page (`page`, `page/index.html`, `page.html`; enclosures are also looked up in `--public-dir`); other http(s) URLs are checked over HTTP unless `--offline`. Config key: `feeds` |
 | `--config <path>` | Config file (default: `<dir>/.linkrotpatrol.json` if present); explicit command-line flags override config values |
@@ -159,6 +160,7 @@ and the step fails when the CLI exits non-zero.
 | `cache`, `cache-ttl`, `max-concurrency` | | `--cache`, `--cache-ttl`, `--max-concurrency` (omitted when empty) |
 | `ignore` | | `--ignore`, once per comma-separated entry |
 | `ignore-url` | | `--ignore-url`, once per comma-separated entry |
+| `accept-status` | | `--accept-status`, once per comma- or newline-separated status code (e.g. `403, 999`) |
 | `args` | | Extra flags, split on whitespace (e.g. `--timeout 5000 --quiet`) |
 
 Boolean inputs are enabled only by the (case-insensitive) value `true`. Inputs are

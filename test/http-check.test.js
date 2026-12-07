@@ -288,6 +288,41 @@ test('checkRedirects off: fetch follows redirects and findings have no redirect 
   assert.deepEqual(Object.keys(f), ['file', 'line', 'target', 'status', 'httpStatus', 'reason']);
 });
 
+// --- acceptStatus -------------------------------------------------------------
+
+test('acceptStatus: a listed 403 is ok with an accepted reason; unlisted it stays broken', async () => {
+  const { fetchImpl } = fakeFetch({ 'https://bot.test/': () => 403 });
+  const accepted = await checkOne('https://bot.test/', fetchImpl, { checkRedirects: false, acceptStatus: [403, 999] });
+  assert.deepEqual([accepted.status, accepted.httpStatus, accepted.reason], ['ok', 403, 'accepted status 403']);
+  const plain = await checkOne('https://bot.test/', fetchImpl, { checkRedirects: false });
+  assert.deepEqual([plain.status, plain.httpStatus, plain.reason], ['broken', 403, 'HTTP 403']);
+});
+
+test('acceptStatus: accepted 503 is not retried and is not cached', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://busy.test/': () => 503 });
+  const cache = new Map();
+  const f = await checkOne('https://busy.test/', fetchImpl, { checkRedirects: false, retries: 3, acceptStatus: [503], cache });
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['ok', 503, 'accepted status 503']);
+  assert.equal(calls.length, 1);
+  assert.equal(cache.size, 0);
+});
+
+test('acceptStatus: applies to the final status of a redirect chain, not the redirects', async () => {
+  // `new Response` rejects status 999, so this stub returns plain response-like objects.
+  const fetchImpl = async (url) => (url === 'https://a.test/'
+    ? { status: 302, headers: new Headers({ location: 'https://b.test/' }), body: null }
+    : { status: 999, headers: new Headers(), body: null });
+  const f = await checkOne('https://a.test/', fetchImpl, { acceptStatus: [999, 302] });
+  assert.deepEqual(
+    [f.status, f.httpStatus, f.reason, f.finalUrl, f.redirects],
+    ['ok', 999, 'accepted status 999', 'https://b.test/', 1],
+  );
+});
+
+test('acceptStatus must be an array', async () => {
+  await assert.rejects(checkExternalLinks([], { acceptStatus: '403' }), TypeError);
+});
+
 // --- cache --------------------------------------------------------------------
 
 test('cache: hits skip fetching, misses are stored with now(), duplicates share one entry', async () => {

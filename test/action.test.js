@@ -117,8 +117,13 @@ test('boolean and value inputs map to the documented CLI flags', async () => {
       `input ${name} should map to --${name}`);
   }
 
-  // Scalar value inputs: `--flag "$(trim "$VAR")"`. format/ignore/ignore-url are handled specially.
-  const scalar = valued.filter((n) => !['format', 'ignore', 'ignore-url'].includes(n));
+  // Scalar value inputs: `--flag "$(trim "$VAR")"`. format and the repeatable list inputs are handled specially.
+  const repeatable = ['ignore', 'ignore-url', 'accept-status'];
+  for (const name of repeatable) {
+    assert.ok(valued.includes(name), `expected repeatable option --${name} with a matching input`);
+    assert.ok(script.includes(`cli+=(--${name} "$item")`), `input ${name} should map to repeated --${name}`);
+  }
+  const scalar = valued.filter((n) => n !== 'format' && !repeatable.includes(n));
   for (const name of ['base-url', 'public-dir', 'config', 'cache', 'cache-ttl', 'max-concurrency']) {
     assert.ok(scalar.includes(name), `expected value option --${name} with a matching input`);
   }
