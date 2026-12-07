@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import * as api from '../src/index.js';
 import * as cli from '../src/cli.js';
 import * as httpCheck from '../src/http-check.js';
+import * as ignoreDirectives from '../src/ignore-directives.js';
 import * as localCheck from '../src/local-check.js';
 import * as markdown from '../src/markdown.js';
 import * as report from '../src/report.js';
@@ -17,6 +18,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const EXPECTED = {
   parseMarkdown: markdown, extractLinks: markdown, extractHeadings: markdown, slugify: markdown, createSlugger: markdown,
   checkLocalLinks: localCheck, parseHtml: localCheck, documentKind: localCheck,
+  ignoredLines: ignoreDirectives,
   checkExternalLinks: httpCheck,
   auditSocialCards: socialCard, auditSocialCardHtml: socialCard,
   parseSitemapXml: sitemap, auditSitemap: sitemap,

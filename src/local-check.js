@@ -5,6 +5,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
+import { ignoredLines, maskMarkdownCode } from './ignore-directives.js';
 import { parseMarkdown } from './markdown.js';
 
 const MARKDOWN_EXT = new Set(['.md', '.markdown', '.mdown', '.mkd']);
@@ -12,11 +13,9 @@ const HTML_EXT = new Set(['.html', '.htm', '.xhtml']);
 const DIRECTORY_INDEXES = ['index.html', 'index.htm', 'index.md', 'README.md'];
 const DEFAULT_IGNORE = ['node_modules', '.git'];
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const TAG = /<([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 const ATTR = /([^\s"'=<>\/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const LINK_ATTRS = new Set(['href', 'src', 'srcset', 'poster']);
-const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 /** 'markdown' | 'html' | null, based on the file extension. */
@@ -109,31 +108,19 @@ async function loadDocument(abs) {
   if (source === null) return { kind, refs: [], anchors: new Set(), unreadable: true };
   if (kind === 'html') {
     const { refs, ids } = parseHtml(source);
-    return { kind, refs, anchors: ids };
+    return { kind, refs: withoutIgnored(refs, source, kind), anchors: ids };
   }
   const md = parseMarkdown(source);
   const html = parseHtml(maskMarkdownCode(source));
   const refs = [...md.links.map((l) => ({ target: l.url, line: l.line, column: l.column })), ...html.refs]
     .sort((a, b) => a.line - b.line || a.column - b.column);
-  return { kind, refs, anchors: new Set([...md.headings.map((h) => h.slug), ...html.ids]) };
+  return { kind, refs: withoutIgnored(refs, source, kind), anchors: new Set([...md.headings.map((h) => h.slug), ...html.ids]) };
 }
 
-// Blank out fenced code blocks and code spans so raw HTML inside them is ignored.
-function maskMarkdownCode(source) {
-  let fence = null;
-  return String(source).replace(/^﻿/, '').split(/\r\n|\r|\n/).map((line) => {
-    if (fence) {
-      const t = line.trim();
-      if (t.length >= fence.len && t === fence.ch.repeat(t.length)) fence = null;
-      return '';
-    }
-    const open = FENCE_OPEN.exec(line);
-    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
-      fence = { ch: open[1][0], len: open[1].length };
-      return '';
-    }
-    return line.replace(CODE_SPAN, blank);
-  }).join('\n');
+/** Drop refs on lines suppressed by inline `linkrot-ignore` directives. */
+export function withoutIgnored(refs, source, kind) {
+  const skip = ignoredLines(source, kind);
+  return skip.size ? refs.filter((r) => !skip.has(r.line)) : refs;
 }
 
 /** Normalize a `publicDir` option (string, string[], or undefined) to absolute paths under `rootDir`. */

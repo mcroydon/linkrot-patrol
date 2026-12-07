@@ -52,6 +52,32 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--config <path>` | Config file (default: `<dir>/.linkrotpatrol.json` if present); explicit command-line flags override config values |
 | `-h`, `--help` | Show help |
 
+### Inline ignore directives
+
+To suppress intentional placeholder or example links without ignoring the whole
+file, add an HTML comment to a Markdown or HTML document (whitespace-tolerant,
+case-insensitive). Suppressed links are neither reported nor fetched.
+
+```md
+[example](./does-not-exist.md) <!-- linkrot-ignore -->
+
+<!-- linkrot-ignore-next-line -->
+[placeholder](https://example.invalid/)
+
+<!-- linkrot-ignore-start -->
+Every link from the start line through the end line is skipped.
+<!-- linkrot-ignore-end -->
+```
+
+- `linkrot-ignore` suppresses links on the same line.
+- `linkrot-ignore-next-line` suppresses links on the next non-blank line.
+- `linkrot-ignore-start` / `linkrot-ignore-end` suppress every line in between,
+  inclusive; an unclosed start runs to the end of the file.
+
+In Markdown, directives inside fenced code blocks or code spans have no effect.
+`ignoredLines(source, kind)` exposes the same logic to library users, returning a
+`Set` of suppressed 1-based line numbers.
+
 ### Exit codes
 
 | Code | Meaning |
