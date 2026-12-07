@@ -46,6 +46,7 @@ export function formatText(findings = [], { onlyFailures = false } = {}) {
 export function formatJson(findings = [], { onlyFailures = false, indent = 2 } = {}) {
   const items = select(findings, onlyFailures).map((f) => ({
     file: f.file, line: f.line ?? null, target: f.target, status: f.status, reason: f.reason ?? null,
+    ...(f.finalUrl === undefined ? {} : { finalUrl: f.finalUrl, redirects: f.redirects }),
   }));
   return JSON.stringify({ summary: summarizeFindings(findings), findings: items }, null, indent) + '\n';
 }

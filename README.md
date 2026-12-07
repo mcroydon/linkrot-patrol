@@ -45,6 +45,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--strict` | Treat warnings as failures |
 | `--timeout <ms>` | Per-request HTTP timeout (default: `10000`) |
 | `--max-concurrency <n>` | Maximum simultaneous HTTP requests, a positive integer (default: `5`). Config key: `maxConcurrency` |
+| `--check-redirects` | Follow redirects hop by hop (up to 10). A link that ends `ok` after any permanent (`301`/`308`) redirect becomes a `warning` reporting the final URL, so outdated links can be updated before they rot; temporary redirects stay `ok`. A redirect without a `Location` header or a chain longer than 10 hops is `broken`. Combine with `--strict` to fail on permanent redirects. Config key: `checkRedirects` |
 | `--quiet` | Print nothing (and exit `0`) when there are no failures; failures are reported as usual |
 | `--ignore <pattern>` | File/directory to skip; repeatable (`node_modules` and `.git` are always skipped). A bare name (`dist`) matches at any depth; an entry with a `/` is a path relative to `[dir]` (`apps/story/index.html`) and may use `*`, `?`, and `**` globs (`examples/01-*/**`, `docs/**/*.draft.md`) |
 | `--ignore-url <pattern>` | Skip external URLs containing `<pattern>`; repeatable. Config key: `ignorePatterns` |

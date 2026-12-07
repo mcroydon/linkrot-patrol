@@ -39,6 +39,8 @@ Options:
   --strict                       Treat warnings as failures
   --timeout <ms>                 Per-request HTTP timeout (default: 10000)
   --max-concurrency <n>          Maximum simultaneous HTTP requests (default: 5)
+  --check-redirects              Follow redirects hop by hop; warn on permanent
+                                 (301/308) redirects and report the final URL
   --quiet                        Print nothing when there are no failures
   --ignore<pattern>             File/directory name, or path/glob relative to
                                  [dir] (e.g. apps/story/index.html, docs/**),
@@ -56,7 +58,7 @@ Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage
 const FLAG_KEYS = {
   format: 'format', offline: 'offline', social: 'social', 'base-url': 'baseUrl',
   'only-failures': 'onlyFailures', strict: 'strict', timeout: 'timeoutMs', 'public-dir': 'publicDir',
-  'max-concurrency': 'maxConcurrency',
+  'max-concurrency': 'maxConcurrency', 'check-redirects': 'checkRedirects',
 };
 
 const OPTIONS = {
@@ -69,6 +71,7 @@ const OPTIONS = {
   strict: { type: 'boolean', default: false },
   timeout: { type: 'string' },
   'max-concurrency': { type: 'string' },
+  'check-redirects': { type: 'boolean', default: false },
   quiet: { type: 'boolean', default: false },
   ignore: { type: 'string', multiple: true, default: [] },
   'ignore-url': { type: 'string', multiple: true, default: [] },
@@ -111,6 +114,7 @@ export function parseCliArgs(argv) {
     strict: values.strict,
     timeoutMs,
     maxConcurrency,
+    checkRedirects: values['check-redirects'],
     quiet: values.quiet,
     ignore: [...DEFAULT_IGNORE, ...values.ignore],
     ignorePatterns: values['ignore-url'],
@@ -179,7 +183,7 @@ export async function runCli(argv = [], io = {}) {
     const refs = await collectExternalRefs(root, opts.ignore);
     findings.push(...await checkExternalLinks(refs, {
       timeoutMs: opts.timeoutMs, concurrency: opts.maxConcurrency, ignorePatterns: opts.ignorePatterns,
-      fetchImpl: io.fetchImpl,
+      checkRedirects: opts.checkRedirects, fetchImpl: io.fetchImpl,
     }));
   }
   if (opts.social) {

@@ -111,6 +111,7 @@ test('validateConfig rejects invalid field types with the key name', () => {
     [{ social: 1 }, /"social" must be a boolean/],
     [{ offline: null }, /"offline" must be a boolean/],
     [{ onlyFailures: 'true' }, /"onlyFailures" must be a boolean/],
+    [{ checkRedirects: 'yes' }, /"checkRedirects" must be a boolean/],
     [{ format: 'html' }, /"format" must be one of "text", "json", "markdown"/],
     [{ strcit: true }, /unknown option "strcit"/],
   ];
