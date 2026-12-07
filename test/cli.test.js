@@ -155,6 +155,32 @@ test('missing target or unsupported file type exits 2', async (t) => {
   assert.deepEqual([txt.code, txt.out, txt.err], [2, '', 'linkrot-patrol: unsupported file type: notes.txt\n']);
 });
 
+test('a single .css file target is accepted and its broken url() exits 1', async (t) => {
+  const dir = await fixture(t, {
+    'style.css': '.a { background: url(img/ok.png); }\n.b { background: url(img/missing.png); }\n',
+    'img/ok.png': '',
+  });
+  const { code, out, err } = await run(['style.css', '--offline'], { cwd: dir });
+  assert.equal(code, 1);
+  assert.equal(err, '');
+  assert.match(out, /style\.css/);
+  assert.match(out, /img\/missing\.png/);
+  const json = await run(['style.css', '--offline', '--format', 'json'], { cwd: dir });
+  assert.equal(json.code, 1);
+  assert.match(json.out, /"file":\s*"style\.css"/);
+});
+
+test('external http(s) url() refs in .css files are checked online', async (t) => {
+  const dir = await fixture(t, {
+    'site/main.css': '@font-face { src: url(https://cdn.example/x.woff2); }\n.a { background: url(//cdn.example/y.png); }\n',
+  });
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { status: 200, body: null }; };
+  const { code } = await run(['site'], { cwd: dir, fetchImpl });
+  assert.equal(code, 0);
+  assert.deepEqual(calls, ['https://cdn.example/x.woff2']);
+});
+
 test('a single Markdown file target reports only its links, relative to cwd', async (t) => {
   const dir = await fixture(t, {
     'docs/guide.md': '[a](a.md)\n[gone](missing.md)\n', 'docs/a.md': '# A\n', 'README.md': '[x](nope.md)\n',

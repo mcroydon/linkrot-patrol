@@ -19,6 +19,9 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   also honor `<base href>`: a base starting with `/` resolves against the site root,
   any other relative base resolves against the page's own directory, and with an
   absolute `http(s)` base, relative refs are checked as external URLs.
+- **Standalone `.css` stylesheets**: `url(...)` and `@import` references resolve
+  relative to the stylesheet's own directory (root-relative `/...` refs resolve
+  against the site root, then `--public-dir`). Comments and `data:` URIs are skipped.
 - **External links** (`http://` / `https://`) via the built-in `fetch`, with
   de-duplication, bounded concurrency, timeouts, and retries.
 - **Social cards** (opt-in): Open Graph, Twitter Card, canonical, and favicon tags in HTML pages.
@@ -30,7 +33,7 @@ npx linkrot-patrol [path...] [options]   # no install needed
 npm install --save-dev linkrot-patrol    # or pin it in your project
 ```
 
-Each `path` is a directory (walked recursively) or a single Markdown/HTML file;
+Each `path` is a directory (walked recursively) or a single Markdown/HTML/CSS file;
 it defaults to the current directory. With a single directory, that directory
 is the project root (`dir` below). With files or several paths, the current
 directory is the root: config is loaded from it and reported `file` paths are
@@ -95,6 +98,7 @@ Every link from the start line through the end line is skipped.
   inclusive; an unclosed start runs to the end of the file.
 
 In Markdown, directives inside fenced code blocks or code spans have no effect.
+Directives do not apply to standalone `.css` stylesheets; use `--ignore` to skip one.
 `ignoredLines(source, kind)` exposes the same logic to library users, returning a
 `Set` of suppressed 1-based line numbers.
 
@@ -104,7 +108,7 @@ In Markdown, directives inside fenced code blocks or code spans have no effect.
 | --- | --- |
 | `0` | No broken links |
 | `1` | Broken links found (or warnings, with `--strict`) |
-| `2` | Invalid usage: unknown flag, bad option value, a missing path, or a file that is not Markdown/HTML |
+| `2` | Invalid usage: unknown flag, bad option value, a missing path, or a file that is not Markdown/HTML/CSS |
 
 ### Output formats
 

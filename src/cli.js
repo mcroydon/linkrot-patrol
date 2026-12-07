@@ -10,7 +10,7 @@ import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { toPosixRelative } from './ignore.js';
 import {
-  checkLocalLinks, documentKind, expandTargets, parseHtml, resolveAgainstBase, resolvePublicDirs, withoutIgnored,
+  checkLocalLinks, documentKind, expandTargets, parseCss, parseHtml, resolveAgainstBase, resolvePublicDirs, withoutIgnored,
 } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
@@ -26,8 +26,8 @@ const FORMATTERS = {
 
 export const USAGE = `Usage: linkrot-patrol [path...] [options]
 
-Check Markdown and HTML files for broken links. Each path is a directory
-(walked recursively) or a single .md/.html file; default ".". With one
+Check Markdown, HTML, and CSS files for broken links. Each path is a directory
+(walked recursively) or a single .md/.html/.css file; default ".". With one
 directory, paths are relative to it ([dir] below); otherwise to the cwd.
 Example: linkrot-patrol README.md docs/guide.md --offline
 
@@ -279,10 +279,11 @@ async function collectExternalRefs(rootDir, ignoreNames, files) {
     if (source === null) continue;
     const kind = documentKind(abs);
     const html = kind === 'html' ? parseHtml(source) : null;
-    const found = html
-      ? html.refs
-      : parseMarkdown(source).links.map((l) => ({ target: l.url, line: l.line }));
-    for (const ref of withoutIgnored(found, source, kind)) {
+    // Inline ignore directives do not apply to standalone CSS stylesheets.
+    const found = kind === 'css'
+      ? parseCss(source)
+      : withoutIgnored(html ? html.refs : parseMarkdown(source).links.map((l) => ({ target: l.url, line: l.line })), source, kind);
+    for (const ref of found) {
       // Relative HTML refs under an absolute http(s) <base href> become external URLs.
       const target = html ? resolveAgainstBase(ref.target, html.base) : ref.target;
       if (/^https?:\/\//i.test(target.trim())) refs.push({ file: rel(abs), line: ref.line, target });

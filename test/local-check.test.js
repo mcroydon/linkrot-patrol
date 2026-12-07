@@ -378,3 +378,61 @@ test('publicCandidates strips ./ and / and refuses to escape the public director
   assert.deepEqual(resolvePublicDirs(path.resolve('/site'), ['public', '', 'static']),
     [pub, path.resolve('/site/static')]);
 });
+
+test('documentKind recognizes .css stylesheets case-insensitively', () => {
+  assert.equal(documentKind('a/B.CSS'), 'css');
+  assert.equal(documentKind('main.css'), 'css');
+  assert.equal(documentKind('main.scss'), null);
+});
+
+test('standalone .css stylesheets: url(...) and @import refs resolve against the stylesheet directory', async (t) => {
+  const dir = await fixture(t, {
+    'site/assets/main.css': lines(
+      'body { background: url(../img/ok.png); }',
+      '.hero { background-image: url("../img/missing.png"); }',
+      "@import 'base.css';",
+      '@import "gone.css";',
+      '.i { background: url(data:image/png;base64,xx); }',
+      '@font-face { src: url(https://cdn.example/x.woff2); }',
+      '/* url(commented.png) */',
+    ),
+    'site/assets/base.css': '',
+    'site/img/ok.png': '',
+  });
+  const findings = await checkLocalLinks(dir);
+  assert.deepEqual(brief(findings), [
+    ['site/assets/main.css', 1, '../img/ok.png', 'ok'],
+    ['site/assets/main.css', 2, '../img/missing.png', 'broken'],
+    ['site/assets/main.css', 3, 'base.css', 'ok'],
+    ['site/assets/main.css', 4, 'gone.css', 'broken'],
+  ]);
+  assert.equal(findings[1].reason, 'file not found: site/img/missing.png');
+  assert.equal(findings[3].reason, 'file not found: site/assets/gone.css');
+});
+
+test('standalone .css root-relative url() falls back to publicDir; fragments on .css targets are skipped', async (t) => {
+  const dir = await fixture(t, {
+    'src/app.css': '@font-face { src: url(/fonts/a.woff2); }\n@import "theme.css#x";',
+    'src/theme.css': '',
+    'public/fonts/a.woff2': '',
+  });
+  assert.deepEqual(brief(await checkLocalLinks(dir)), [
+    ['src/app.css', 1, '/fonts/a.woff2', 'broken'],
+    ['src/app.css', 2, 'theme.css#x', 'skipped'],
+  ]);
+  assert.deepEqual(brief(await checkLocalLinks(dir, { publicDir: 'public' })), [
+    ['src/app.css', 1, '/fonts/a.woff2', 'ok'],
+    ['src/app.css', 2, 'theme.css#x', 'skipped'],
+  ]);
+});
+
+test('.css files under node_modules or --ignore paths are not scanned', async (t) => {
+  const dir = await fixture(t, {
+    'node_modules/pkg/dist/style.css': '.a { background: url(missing.png); }',
+    'vendor/lib.css': '.b { background: url(missing.png); }',
+    'site/main.css': '.c { background: url(gone.png); }',
+  });
+  assert.deepEqual(brief(await checkLocalLinks(dir, { ignore: ['node_modules', '.git', 'vendor/**'] })), [
+    ['site/main.css', 1, 'gone.png', 'broken'],
+  ]);
+});
