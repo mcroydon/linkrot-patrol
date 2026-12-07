@@ -114,7 +114,7 @@ post_merge_on_failure:
 scout:
   worker: coder
   sources: [ROADMAP.md, README.md, .factory/events.jsonl]
-  mode: auto                      # Change to "auto" to file directly as factory:ready
+  mode: propose                      # Default to human review; override with `ffimpl scout --mode auto` when supervising locally
   proposal_labels: [factory:proposed]
   max_open_proposals: 3
   max_proposals_per_run: 2
