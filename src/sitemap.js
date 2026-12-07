@@ -73,7 +73,33 @@ export async function auditSitemap(root, options = {}) {
   return findings;
 }
 
-function parseHttpUrl(value) {
+/** Element text with CDATA sections unwrapped verbatim and entities decoded outside them. */
+export function decodeText(raw) {
+  let out = '', last = 0;
+  for (const m of raw.matchAll(CDATA)) {
+    out += decodeEntities(raw.slice(last, m.index)) + m[1];
+    last = m.index + m[0].length;
+  }
+  return out + decodeEntities(raw.slice(last));
+}
+
+/** Decode the five predefined XML entities and numeric character references. */
+export function decodeEntities(s) {
+  return s.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {
+    if (e[0] !== '#') return ENTITIES[e] ?? m;
+    const cp = /x/i.test(e[1]) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+  });
+}
+
+export function countNewlines(text, from, to) {
+  let n = 0;
+  for (let i = from; i < to; i++) if (text[i] === '\n') n++;
+  return n;
+}
+
+/** Parse an absolute http(s) URL with a host, or return null. */
+export function parseHttpUrl(value) {
   if (!/^https?:\/\//i.test(value)) return null;
   try {
     const url = new URL(value);
@@ -83,14 +109,15 @@ function parseHttpUrl(value) {
   }
 }
 
-function parseBase(baseUrl) {
+/** Normalize a site base URL; throws `TypeError` when it is not absolute http(s). */
+export function parseBase(baseUrl) {
   const url = parseHttpUrl(String(baseUrl).trim());
   if (!url) throw new TypeError(`baseUrl must be an absolute http(s) URL: ${baseUrl}`);
   return { origin: url.origin, prefix: url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/` };
 }
 
-// Root-relative POSIX path for a URL under `base`, or null when it lies outside.
-function localPath(url, base) {
+/** Root-relative POSIX path for a URL under `base`, or null when it lies outside. */
+export function localPath(url, base) {
   if (url.origin !== base.origin) return null;
   if (!`${url.pathname}/`.startsWith(base.prefix)) return null;
   let rel = url.pathname.slice(base.prefix.length);
@@ -98,7 +125,8 @@ function localPath(url, base) {
   return rel;
 }
 
-async function resolvePage(rootDir, rel) {
+/** Resolve a route to `rel`, `rel/index.html`, or `rel.html` under `rootDir`; null if absent. */
+export async function resolvePage(rootDir, rel) {
   const abs = path.join(rootDir, rel);
   const inside = path.relative(rootDir, abs);
   if (inside.startsWith('..') || path.isAbsolute(inside)) return null;
@@ -106,30 +134,11 @@ async function resolvePage(rootDir, rel) {
     ? [path.join(abs, 'index.html')]
     : [abs, path.join(abs, 'index.html'), `${abs}.html`];
   for (const candidate of candidates) {
-    if ((await stat(candidate).catch(() => null))?.isFile()) return candidate;
+    if (await isFile(candidate)) return candidate;
   }
   return null;
 }
 
-function decodeText(raw) {
-  let out = '', last = 0;
-  for (const m of raw.matchAll(CDATA)) {
-    out += decodeEntities(raw.slice(last, m.index)) + m[1];
-    last = m.index + m[0].length;
-  }
-  return out + decodeEntities(raw.slice(last));
-}
-
-function decodeEntities(s) {
-  return s.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e) => {
-    if (e[0] !== '#') return ENTITIES[e] ?? m;
-    const cp = /x/i.test(e[1]) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
-  });
-}
-
-function countNewlines(text, from, to) {
-  let n = 0;
-  for (let i = from; i < to; i++) if (text[i] === '\n') n++;
-  return n;
+export async function isFile(file) {
+  return Boolean((await stat(file).catch(() => null))?.isFile());
 }

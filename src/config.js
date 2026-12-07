@@ -24,6 +24,7 @@ const SCHEMA = {
   maxConcurrency: [(v) => Number.isInteger(v) && v > 0, 'a positive integer'],
   strict: [isBoolean, 'a boolean'],
   social: [isBoolean, 'a boolean'],
+  feeds: [isBoolean, 'a boolean'],
   offline: [isBoolean, 'a boolean'],
   format: [(v) => FORMATS.includes(v), `one of ${FORMATS.map((f) => `"${f}"`).join(', ')}`],
   onlyFailures: [isBoolean, 'a boolean'],

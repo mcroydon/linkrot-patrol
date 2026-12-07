@@ -6,6 +6,7 @@ export { ignoredLines } from './ignore-directives.js';
 export { checkExternalLinks } from './http-check.js';
 export { auditSocialCards, auditSocialCardHtml } from './social-card.js';
 export { parseSitemapXml, auditSitemap } from './sitemap.js';
+export { parseFeedXml, auditFeeds } from './feed.js';
 export { formatText, formatJson, formatMarkdown, formatGithub, summarizeFindings, hasFailures } from './report.js';
 export { formatSarif } from './sarif.js';
 export { runCli, parseCliArgs, UsageError, USAGE } from './cli.js';
