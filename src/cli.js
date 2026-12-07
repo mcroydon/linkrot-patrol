@@ -47,7 +47,7 @@ Options:
   --check-redirects              Follow redirects hop by hop; warn on permanent
                                  (301/308) redirects and report the final URL
   --quiet                        Print nothing when there are no failures
-  --ignore<pattern>             File/directory name, or path/glob relative to
+  --ignore <pattern>             File/directory name, or path/glob relative to
                                  [dir] (e.g. apps/story/index.html, docs/**),
                                  to skip (repeatable)
   --ignore-url <pattern>         Skip external URLs containing <pattern> (repeatable)
@@ -55,6 +55,7 @@ Options:
   --config <path>                Config file (default: <dir>/.linkrotpatrol.json if present);
                                  explicit command-line flags override config values
   -h, --help                     Show this help
+  -V, --version                  Print the version and exit
 
 Exit codes: 0 clean, 1 broken links (or warnings with --strict), 2 invalid usage or config.
 `;
@@ -83,6 +84,7 @@ const OPTIONS = {
   sitemap: { type: 'boolean', default: false },
   config: { type: 'string' },
   help: { type: 'boolean', short: 'h', default: false },
+  version: { type: 'boolean', short: 'V', default: false },
 };
 
 /** Parse argv (without node/script) into options, throwing `UsageError` on bad input. */
@@ -128,6 +130,7 @@ export function parseCliArgs(argv) {
     config: values.config,
     explicit,
     help: values.help,
+    version: values.version,
   };
 }
 
@@ -162,6 +165,11 @@ export async function runCli(argv = [], io = {}) {
   }
   if (opts.help) {
     stdout.write(USAGE);
+    return 0;
+  }
+  if (opts.version) {
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    stdout.write(`${pkg.version}\n`);
     return 0;
   }
   const cwd = io.cwd ?? process.cwd();

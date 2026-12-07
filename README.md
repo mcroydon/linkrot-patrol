@@ -62,6 +62,7 @@ linkrot-patrol . --offline --public-dir public   # Vite/Astro/Next.js: /favicon.
 | `--sitemap` | Audit `<dir>/sitemap.xml` (local pages are checked with `--base-url`) |
 | `--config <path>` | Config file (default: `<dir>/.linkrotpatrol.json` if present); explicit command-line flags override config values |
 | `-h`, `--help` | Show help |
+| `-V`, `--version` | Print the version and exit |
 
 ### Inline ignore directives
 

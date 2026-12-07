@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { parseCliArgs, runCli, UsageError } from '../src/cli.js';
+import { parseCliArgs, runCli, UsageError, USAGE } from '../src/cli.js';
 import { checkLocalLinks } from '../src/local-check.js';
 import { formatText } from '../src/report.js';
 
@@ -39,6 +40,46 @@ async function run(argv, extra = {}) {
   const code = await runCli(argv, { stdout, stderr, fetchImpl, ...extra });
   return { code, out: stdout.text, err: stderr.text };
 }
+
+const PKG_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+test('--version and -V print the package version and exit 0', async () => {
+  for (const flag of ['--version', '-V']) {
+    const { code, out, err } = await run([flag]);
+    assert.equal(code, 0, flag);
+    assert.equal(out, `${PKG_VERSION}\n`, flag);
+    assert.equal(err, '', flag);
+  }
+});
+
+test('parseCliArgs exposes version', () => {
+  assert.equal(parseCliArgs([]).version, false);
+  assert.equal(parseCliArgs(['-V']).version, true);
+});
+
+test('--version skips path validation', async () => {
+  const { code, out } = await run(['does-not-exist-linkrot', '--version']);
+  assert.equal(code, 0);
+  assert.equal(out, `${PKG_VERSION}\n`);
+});
+
+test('--help wins over --version', async () => {
+  const { code, out } = await run(['--help', '--version']);
+  assert.equal(code, 0);
+  assert.equal(out, USAGE);
+});
+
+test('--version with an unknown flag is a usage error', async () => {
+  const { code, out } = await run(['--version', '--bogus']);
+  assert.equal(code, 2);
+  assert.equal(out, '');
+});
+
+test('USAGE documents --version and spaces --ignore <pattern>', () => {
+  assert.match(USAGE, /-V, --version/);
+  assert.ok(USAGE.includes('--ignore <pattern>'));
+  assert.ok(!USAGE.includes('--ignore<pattern>'));
+});
 
 test('parseCliArgs applies defaults', () => {
   const opts = parseCliArgs([]);
