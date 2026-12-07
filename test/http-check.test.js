@@ -344,3 +344,85 @@ test('cache: hits skip fetching, misses are stored with now(), duplicates share 
   assert.deepEqual(cache.get('https://miss.test/'), { status: 'ok', httpStatus: 200, reason: null, checkedAt: 42 });
   assert.equal(cache.has('https://bad.test/'), false);
 });
+
+// --- Retry-After / rate limiting -------------------------------------------------
+
+const limited = (status, retryAfter) =>
+  new Response(null, { status, headers: retryAfter == null ? {} : { 'retry-after': retryAfter } });
+const recordSleeps = () => {
+  const delays = [];
+  return { delays, sleepImpl: async (ms) => { delays.push(ms); } };
+};
+const checkRetry = (route, extra = {}) => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://rl.test/': route });
+  const { delays, sleepImpl } = recordSleeps();
+  return checkOne('https://rl.test/', fetchImpl, { checkRedirects: false, retryDelayMs: 100, retries: 2, sleepImpl, ...extra })
+    .then((f) => ({ f, delays, calls }));
+};
+
+test('Retry-After: delta-seconds on 429 is honored before the next attempt', async () => {
+  const { f, delays } = await checkRetry((_m, n) => (n === 1 ? limited(429, '2') : 200));
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['ok', 200, null]);
+  assert.deepEqual(delays, [2000]);
+});
+
+test('Retry-After: an HTTP-date is converted using the injected now clock', async () => {
+  const now = () => Date.parse('Wed, 21 Oct 2026 07:28:00 GMT');
+  const { f, delays } = await checkRetry(
+    (_m, n) => (n === 1 ? limited(429, 'Wed, 21 Oct 2026 07:28:05 GMT') : 200),
+    { now },
+  );
+  assert.equal(f.status, 'ok');
+  assert.deepEqual(delays, [5000]);
+});
+
+test('Retry-After: values above maxRetryAfterMs, garbage, or negative fall back to backoff', async () => {
+  const above = await checkRetry((_m, n) => (n < 3 ? limited(429, '31') : 200));
+  assert.deepEqual(above.delays, [100, 200]);
+  const capped = await checkRetry((_m, n) => (n === 1 ? limited(429, '3') : 200), { maxRetryAfterMs: 2000 });
+  assert.deepEqual(capped.delays, [100]);
+  const garbage = await checkRetry((_m, n) => (n < 3 ? limited(429, n === 1 ? 'soon' : '-5') : 200));
+  assert.deepEqual(garbage.delays, [100, 200]);
+  assert.equal(garbage.f.status, 'ok');
+});
+
+test('Retry-After is ignored on statuses other than 429/503', async () => {
+  const { f, delays } = await checkRetry((_m, n) => (n === 1 ? limited(500, '7') : 200));
+  assert.equal(f.status, 'ok');
+  assert.deepEqual(delays, [100]);
+});
+
+test('persistent 429 is skipped as rate limited and never cached', async () => {
+  const cache = new Map();
+  const { f, delays, calls } = await checkRetry(() => limited(429, '1'), { cache });
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['skipped', 429, 'rate limited (HTTP 429)']);
+  assert.deepEqual(delays, [1000, 1000]);
+  assert.equal(calls.length, 3);
+  assert.equal(cache.size, 0);
+  const once = await checkRetry(() => 429, { retries: 0, cache });
+  assert.deepEqual([once.f.status, once.f.httpStatus], ['skipped', 429]);
+  assert.equal(cache.size, 0);
+});
+
+test('429 followed by a persistent 5xx stays broken', async () => {
+  const { f } = await checkRetry((_m, n) => (n === 1 ? 429 : 500));
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['broken', 500, 'HTTP 500']);
+});
+
+test('503 with Retry-After honors the delay but stays broken when it persists', async () => {
+  const { f, delays, calls } = await checkRetry(() => limited(503, '4'));
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['broken', 503, 'HTTP 503']);
+  assert.deepEqual(delays, [4000, 4000]);
+  assert.equal(calls.length, 3);
+});
+
+test('Retry-After is read on the final hop when following redirects by hand', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://hop.test/': () => redirect(302, 'https://hop.test/end'),
+    'https://hop.test/end': (_m, n) => (n === 1 ? limited(429, '3') : 200),
+  });
+  const { delays, sleepImpl } = recordSleeps();
+  const f = await checkOne('https://hop.test/', fetchImpl, { retries: 1, sleepImpl });
+  assert.deepEqual([f.status, f.finalUrl], ['ok', 'https://hop.test/end']);
+  assert.deepEqual(delays, [3000]);
+});
