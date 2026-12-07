@@ -34,6 +34,26 @@ inputs:
     description: Hide ok entries from text/markdown output (true/false).
     required: false
     default: 'true'
+  feeds:
+    description: Audit RSS/Atom feeds (feed.xml, rss.xml, atom.xml, index.xml) under <path> (true/false).
+    required: false
+    default: 'false'
+  check-redirects:
+    description: Follow redirects hop by hop and warn on permanent redirects (true/false).
+    required: false
+    default: 'false'
+  cache:
+    description: JSON cache file for external URL results (relative to <path>).
+    required: false
+    default: ''
+  cache-ttl:
+    description: Cache entry lifetime in seconds (default 86400).
+    required: false
+    default: ''
+  max-concurrency:
+    description: Maximum simultaneous HTTP requests (default 5).
+    required: false
+    default: ''
   base-url:
     description: Site base URL for resolving social-card assets and sitemap pages.
     required: false
@@ -55,7 +75,7 @@ inputs:
     required: false
     default: ''
   args:
-    description: Extra command-line arguments, split on whitespace (e.g. "--timeout 5000 --check-redirects").
+    description: Extra command-line arguments, split on whitespace (e.g. "--timeout 5000 --quiet").
     required: false
     default: ''
 
@@ -72,6 +92,11 @@ runs:
         LRP_SITEMAP: ${{ inputs.sitemap }}
         LRP_STRICT: ${{ inputs.strict }}
         LRP_ONLY_FAILURES: ${{ inputs.only-failures }}
+        LRP_FEEDS: ${{ inputs.feeds }}
+        LRP_CHECK_REDIRECTS: ${{ inputs.check-redirects }}
+        LRP_CACHE: ${{ inputs.cache }}
+        LRP_CACHE_TTL: ${{ inputs.cache-ttl }}
+        LRP_MAX_CONCURRENCY: ${{ inputs.max-concurrency }}
         LRP_BASE_URL: ${{ inputs.base-url }}
         LRP_PUBLIC_DIR: ${{ inputs.public-dir }}
         LRP_IGNORE: ${{ inputs.ignore }}
@@ -93,6 +118,11 @@ runs:
         if is_true "$LRP_SITEMAP"; then cli+=(--sitemap); fi
         if is_true "$LRP_STRICT"; then cli+=(--strict); fi
         if is_true "$LRP_ONLY_FAILURES"; then cli+=(--only-failures); fi
+        if is_true "$LRP_FEEDS"; then cli+=(--feeds); fi
+        if is_true "$LRP_CHECK_REDIRECTS"; then cli+=(--check-redirects); fi
+        if [ -n "$(trim "$LRP_CACHE")" ]; then cli+=(--cache "$(trim "$LRP_CACHE")"); fi
+        if [ -n "$(trim "$LRP_CACHE_TTL")" ]; then cli+=(--cache-ttl "$(trim "$LRP_CACHE_TTL")"); fi
+        if [ -n "$(trim "$LRP_MAX_CONCURRENCY")" ]; then cli+=(--max-concurrency "$(trim "$LRP_MAX_CONCURRENCY")"); fi
         if [ -n "$(trim "$LRP_BASE_URL")" ]; then cli+=(--base-url "$(trim "$LRP_BASE_URL")"); fi
         if [ -n "$(trim "$LRP_PUBLIC_DIR")" ]; then cli+=(--public-dir "$(trim "$LRP_PUBLIC_DIR")"); fi
         if [ -n "$(trim "$LRP_CONFIG")" ]; then cli+=(--config "$(trim "$LRP_CONFIG")"); fi

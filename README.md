@@ -150,10 +150,15 @@ and the step fails when the CLI exits non-zero.
 | `format` | `github` | `--format` |
 | `offline`, `social`, `sitemap`, `strict` | `false` | `--offline`, `--social`, `--sitemap`, `--strict` |
 | `only-failures` | `true` | `--only-failures` |
+| `feeds`, `check-redirects` | `false` | `--feeds`, `--check-redirects` |
 | `base-url`, `public-dir`, `config` | | `--base-url`, `--public-dir`, `--config` |
+| `cache`, `cache-ttl`, `max-concurrency` | | `--cache`, `--cache-ttl`, `--max-concurrency` (omitted when empty) |
 | `ignore` | | `--ignore`, once per comma-separated entry |
 | `ignore-url` | | `--ignore-url`, once per comma-separated entry |
-| `args` | | Extra flags, split on whitespace (e.g. `--timeout 5000 --check-redirects`) |
+| `args` | | Extra flags, split on whitespace (e.g. `--timeout 5000 --quiet`) |
+
+Boolean inputs are enabled only by the (case-insensitive) value `true`. Inputs are
+passed to the script through environment variables, never interpolated into it.
 
 The action writes its report to the step log. To upload SARIF to code scanning,
 run the CLI in a `run:` step so you can redirect the output to a file:
@@ -181,7 +186,9 @@ Exports:
 | --- | --- |
 | Markdown parsing | `parseMarkdown`, `extractLinks`, `extractHeadings`, `slugify`, `createSlugger` |
 | Local links | `checkLocalLinks`, `parseHtml`, `documentKind` |
+| Inline ignore directives | `ignoredLines` |
 | External links | `checkExternalLinks` |
+| Cache | `loadCache`, `saveCache` |
 | Social cards | `auditSocialCards`, `auditSocialCardHtml` |
 | Sitemaps | `parseSitemapXml`, `auditSitemap` |
 | Feeds | `parseFeedXml`, `auditFeeds` (pass `externalRefs: []` to collect off-site URLs for `checkExternalLinks`) |
