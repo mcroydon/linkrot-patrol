@@ -46,20 +46,32 @@ export async function checkLocalLinks(root, options = {}) {
   const load = (abs) => cache.get(abs) ?? cache.set(abs, loadDocument(abs)).get(abs);
   const findings = [];
   for (const abs of files) {
-    for (const ref of (await load(abs)).refs) {
-      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, publicDirs });
+    const doc = await load(abs);
+    for (const ref of doc.refs) {
+      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, publicDirs, base: doc.base });
       if (result) findings.push({ file: relative(rootDir, abs), line: ref.line, target: ref.target, ...result });
     }
   }
   return findings;
 }
 
-/** Extract link references and anchor ids from HTML source. */
+/**
+ * Extract link references, anchor ids, and the document `<base href>` from HTML
+ * source. Refs include CSS `url(...)` / `@import` targets found in `<style>`
+ * bodies and `style="..."` attributes. `base` is the decoded href of the first
+ * `<base>` tag that has one (null when absent).
+ */
 export function parseHtml(source) {
+  const styleRefs = []; // { target, offset }, collected before style bodies are blanked
   const text = String(source ?? '')
     .replace(/<!--[\s\S]*?(?:-->|$)/g, blank)
     .replace(/(<(script|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/\2\s*>|$)/gi,
-      (_, open, _name, body, close) => open + blank(body) + close);
+      (_, open, name, body, close, offset) => {
+        if (name.toLowerCase() === 'style') {
+          for (const ref of cssRefs(body, (s) => s)) styleRefs.push({ target: ref.target, offset: offset + open.length + ref.offset });
+        }
+        return open + blank(body) + close;
+      });
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
   const position = (offset) => {
@@ -70,27 +82,82 @@ export function parseHtml(source) {
     }
     return { line: lo + 1, column: offset - lineStarts[lo] + 1 };
   };
-  const refs = [], ids = new Set();
+  const found = styleRefs.slice(), ids = new Set();
+  let base = null;
   for (const tag of text.matchAll(TAG)) {
     const name = tag[1].toLowerCase();
-    if (name === 'base') continue;
     const attrsStart = tag.index + 1 + tag[1].length;
     for (const attr of tag[2].matchAll(ATTR)) {
       const attrName = attr[1].toLowerCase();
       const rawValue = attr[2] ?? attr[3] ?? attr[4];
       if (rawValue === undefined) continue;
+      if (name === 'base') {
+        if (attrName === 'href' && base === null) base = decodeEntities(rawValue).trim();
+        continue;
+      }
+      if (attrName === 'style') {
+        const valueStart = attrsStart + attr.index + attr[0].length - rawValue.length - (attr[4] === undefined ? 1 : 0);
+        for (const ref of cssRefs(rawValue, decodeEntities)) found.push({ target: ref.target, offset: valueStart + ref.offset });
+        continue;
+      }
       const value = decodeEntities(rawValue);
       if (attrName === 'id' || (attrName === 'name' && name === 'a')) {
         if (value) ids.add(value);
         continue;
       }
       if (!LINK_ATTRS.has(attrName)) continue;
-      const pos = position(attrsStart + attr.index);
+      const offset = attrsStart + attr.index;
       const targets = attrName === 'srcset' ? value.split(',').map((c) => c.trim().split(/\s+/)[0]) : [value.trim()];
-      for (const target of targets) if (target) refs.push({ target, ...pos });
+      for (const target of targets) if (target) found.push({ target, offset });
     }
   }
-  return { refs, ids };
+  const refs = found.sort((a, b) => a.offset - b.offset).map(({ target, offset }) => ({ target, ...position(offset) }));
+  return { refs, ids, base: base || null };
+}
+
+const CSS_REF = /(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+
+/**
+ * `url(...)` and `@import "..."` targets in CSS text, with offsets relative to
+ * `css`. CSS comments are ignored; `decode` is applied to each raw target
+ * (entity decoding for attribute values). Empty targets and `data:` URIs are skipped.
+ */
+function cssRefs(css, decode) {
+  const masked = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, blank);
+  const out = [];
+  for (const m of masked.matchAll(CSS_REF)) {
+    let target = decode(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? '').trim();
+    const quoted = /^(["'])(.*)\1$/s.exec(target); // e.g. url(&quot;x.png&quot;) in an attribute
+    if (quoted) target = quoted[2].trim();
+    if (!target || /^data:/i.test(target)) continue;
+    out.push({ target, offset: m.index });
+  }
+  return out;
+}
+
+/**
+ * Resolve an HTML `target` against an absolute http(s) `base` (from `<base href>`).
+ * Returns the resolved absolute URL for relative refs, or `target` unchanged when
+ * there is no external base or the ref is absolute, protocol-relative, or fragment-only.
+ */
+export function resolveAgainstBase(target, base) {
+  const raw = String(target).trim();
+  if (!isExternalBase(base) || !isBaseRelative(raw)) return target;
+  try { return new URL(raw, base.trim()).href; } catch { return target; }
+}
+
+const isExternalBase = (base) => typeof base === 'string' && /^https?:\/\//i.test(base.trim());
+const isBaseRelative = (raw) => raw !== '' && !SCHEME.test(raw) && !raw.startsWith('//') && !raw.startsWith('#');
+
+/** Directory that relative refs resolve against for a local `<base href>`, or null when none applies. */
+function localBaseDir(base, sourceAbs, rootDir) {
+  if (typeof base !== 'string' || !base.trim()) return null;
+  const raw = base.trim();
+  if (SCHEME.test(raw) || raw.startsWith('//') || raw.startsWith('#')) return null;
+  const decoded = safeDecode(raw.replace(/[?#].*$/, ''));
+  if (!decoded) return null;
+  const dir = decoded.endsWith('/') ? decoded : decoded.slice(0, decoded.lastIndexOf('/') + 1);
+  return decoded.startsWith('/') ? path.join(rootDir, dir) : path.resolve(path.dirname(sourceAbs), dir || '.');
 }
 
 /**
@@ -125,8 +192,8 @@ async function loadDocument(abs) {
   const source = await readFile(abs, 'utf8').catch(() => null);
   if (source === null) return { kind, refs: [], anchors: new Set(), unreadable: true };
   if (kind === 'html') {
-    const { refs, ids } = parseHtml(source);
-    return { kind, refs: withoutIgnored(refs, source, kind), anchors: ids };
+    const { refs, ids, base } = parseHtml(source);
+    return { kind, refs: withoutIgnored(refs, source, kind), anchors: ids, base };
   }
   const md = parseMarkdown(source);
   const html = parseHtml(maskMarkdownCode(source));
@@ -164,9 +231,13 @@ export function publicCandidates(publicDirs, target) {
   return out;
 }
 
-async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, publicDirs = [] }) {
+// `base` is the HTML document's `<base href>` (null for Markdown or when absent).
+async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, publicDirs = [], base = null }) {
   const raw = rawTarget.trim();
   if (!raw || SCHEME.test(raw) || raw.startsWith('//')) return null;
+  // Relative refs under an external base are external URLs (see resolveAgainstBase).
+  if (isExternalBase(base) && isBaseRelative(raw)) return null;
+  const baseDir = localBaseDir(base, sourceAbs, rootDir);
   const hash = raw.indexOf('#');
   const fragment = hash === -1 ? null : raw.slice(hash + 1);
   const pathPart = (hash === -1 ? raw : raw.slice(0, hash)).replace(/\?.*$/, '');
@@ -177,7 +248,7 @@ async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load,
     resolved = { file: sourceAbs };
   } else {
     const decoded = safeDecode(pathPart);
-    const abs = decoded.startsWith('/') ? path.join(rootDir, decoded) : path.resolve(path.dirname(sourceAbs), decoded);
+    const abs = decoded.startsWith('/') ? path.join(rootDir, decoded) : path.resolve(baseDir ?? path.dirname(sourceAbs), decoded);
     resolved = await resolveFile(abs, extensions, decoded.endsWith('/'));
     for (const candidate of resolved ? [] : publicCandidates(publicDirs, decoded)) {
       resolved = await resolveFile(candidate, extensions, decoded.endsWith('/'));

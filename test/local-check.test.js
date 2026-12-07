@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { checkLocalLinks, documentKind, parseHtml, publicCandidates, resolvePublicDirs } from '../src/local-check.js';
+import {
+  checkLocalLinks, documentKind, parseHtml, publicCandidates, resolveAgainstBase, resolvePublicDirs,
+} from '../src/local-check.js';
 
 const lines = (...l) => l.join('\n');
 const brief = (findings) => findings.map((f) => [f.file, f.line, f.target, f.status]);
@@ -95,7 +97,7 @@ test('HTML files: href/src/srcset, ids, comments, scripts, entities, root-absolu
       '  alt="x"',
       '  src="img/a.png" srcset="img/a.png 1x, img/a@2x.png 2x">',
       '<a href="about.html?x=1&amp;y=2#team">a</a> <a href="../docs/page.md#usage">p</a> <a href="../docs/page.md#Usage">p</a>',
-      '<a href="https://example.com">e</a> <a href="mailto:x@y.z">m</a> <a>no href</a> <base href="/other/">',
+      '<a href="https://example.com">e</a> <a href="mailto:x@y.z">m</a> <a>no href</a>',
       '</body></html>',
     ),
     'site/about.html': '<section id="team"></section>',
@@ -181,7 +183,7 @@ test('parseHtml and documentKind helpers', () => {
     { target: 'y.png', line: 2, column: 6 },
   ]);
   assert.deepEqual([...ids], ['a', 'b']);
-  assert.deepEqual(parseHtml(''), { refs: [], ids: new Set() });
+  assert.deepEqual(parseHtml(''), { refs: [], ids: new Set(), base: null });
   assert.deepEqual(['a.md', 'B.MARKDOWN', 'c.html', 'd.HTM', 'e.txt', 'f'].map(documentKind),
     ['markdown', 'markdown', 'html', 'html', null, null]);
 });
@@ -218,6 +220,150 @@ test('publicDir resolves missing local assets from public directories', async (t
   assert.deepEqual(none.filter((f) => f.status === 'broken').map((f) => f.target),
     ['/favicon.svg', './logo.png', '/missing.png', '../linkrot-escape-check.txt', '/robots.txt', './logo.png', '/about/']);
   assert.equal(none.find((f) => f.target === '/missing.png').reason, 'file not found: missing.png');
+});
+
+test('parseHtml returns the first <base href>, ignoring commented-out and href-less bases', () => {
+  assert.equal(parseHtml('<head><base href="/docs/"></head><a href="x.html">').base, '/docs/');
+  assert.deepEqual(parseHtml('<base href="/docs/"><a href="x.html">').refs.map((r) => r.target), ['x.html']);
+  assert.equal(parseHtml('<!-- <base href="/old/"> --><a href="x">').base, null);
+  assert.equal(parseHtml('<!-- <base href="/old/"> --><base target="_blank"><base href="/new/">').base, '/new/');
+  assert.equal(parseHtml('<base href="/first/"><base href="/second/">').base, '/first/');
+  assert.equal(parseHtml('<base href="/a&amp;b/">').base, '/a&b/');
+  assert.equal(parseHtml('<script>var s = \'<base href="/js/">\';</script>').base, null);
+});
+
+test('<base href> starting with / resolves relative refs against the root', async (t) => {
+  const page = lines(
+    '<html><head><base href="/assets/"></head>',
+    '<img src="logo.png"> <a href="#here">h</a> <a href="/root.html">r</a>',
+    '<p id="here"></p>',
+  );
+  const withLogo = await fixture(t, { 'sub/page.html': page, 'assets/logo.png': 'png', 'root.html': '' });
+  assert.deepEqual(brief(await checkLocalLinks(withLogo)), [
+    ['sub/page.html', 2, 'logo.png', 'ok'],
+    ['sub/page.html', 2, '#here', 'ok'],
+    ['sub/page.html', 2, '/root.html', 'ok'],
+  ]);
+
+  const missing = await fixture(t, { 'sub/page.html': page, 'sub/logo.png': 'png', 'root.html': '' });
+  const broken = (await checkLocalLinks(missing)).find((f) => f.target === 'logo.png');
+  assert.equal(broken.status, 'broken');
+  assert.equal(broken.reason, 'file not found: assets/logo.png');
+
+  const noBase = await fixture(t, { 'sub/page.html': '<img src="logo.png">', 'assets/logo.png': 'png' });
+  assert.deepEqual((await checkLocalLinks(noBase)).map((f) => [f.status, f.reason]),
+    [['broken', 'file not found: sub/logo.png']]);
+});
+
+test('relative <base href> resolves against the document dir; #anchor stays on the current page', async (t) => {
+  const dir = await fixture(t, {
+    'docs/guide/page.html': lines(
+      '<base href="../">',
+      '<a href="other.html#sec">o</a> <a href="page.html">p</a> <a href="#anchor">a</a> <a href="#gone">g</a>',
+      '<h2 id="anchor">A</h2>',
+    ),
+    'docs/other.html': '<h2 id="sec"></h2>',
+    'docs/guide/other.html': '<h2 id="sec"></h2>',
+  });
+  const findings = await checkLocalLinks(dir);
+  assert.deepEqual(brief(findings), [
+    ['docs/guide/page.html', 2, 'other.html#sec', 'ok'],
+    ['docs/guide/page.html', 2, 'page.html', 'broken'],
+    ['docs/guide/page.html', 2, '#anchor', 'ok'],
+    ['docs/guide/page.html', 2, '#gone', 'broken'],
+  ]);
+  assert.equal(findings[1].reason, 'file not found: docs/page.html');
+  assert.equal(findings[3].reason, 'anchor #gone not found in docs/guide/page.html');
+});
+
+test('<base href> with a file name uses its directory; Markdown ignores <base>', async (t) => {
+  const dir = await fixture(t, {
+    'a/page.html': '<base href="/b/index.html?x=1"><img src="pic.png">',
+    'b/pic.png': '',
+    'notes.md': '<base href="/b/">\n![pic](pic.png) <img src="pic.png">\n',
+    'pic.png': '',
+  });
+  assert.deepEqual(brief(await checkLocalLinks(dir)), [
+    ['a/page.html', 1, 'pic.png', 'ok'],
+    ['notes.md', 2, 'pic.png', 'ok'],
+    ['notes.md', 2, 'pic.png', 'ok'],
+  ]);
+  const md = await fixture(t, { 'notes.md': '<base href="/b/">\n![pic](pic.png)\n', 'b/pic.png': '' });
+  assert.deepEqual(brief(await checkLocalLinks(md)), [['notes.md', 2, 'pic.png', 'broken']]);
+});
+
+test('absolute http(s) <base href> makes relative refs external (no local findings)', async (t) => {
+  const dir = await fixture(t, {
+    'page.html': lines(
+      '<base href="https://example.com/">',
+      '<img src="missing.png"> <a href="/also-missing.html">x</a> <a href="#top">t</a> <a href="#nope">n</a>',
+      '<a href="mailto:a@b.c">m</a>',
+    ),
+  });
+  assert.deepEqual(brief(await checkLocalLinks(dir)), [
+    ['page.html', 2, '#top', 'ok'],
+    ['page.html', 2, '#nope', 'broken'],
+  ]);
+  assert.equal(resolveAgainstBase('img/a.png', 'https://example.com/docs/'), 'https://example.com/docs/img/a.png');
+  assert.equal(resolveAgainstBase('/x', 'https://example.com/docs/'), 'https://example.com/x');
+  for (const target of ['#a', '//cdn.example/x', 'mailto:a@b.c', 'data:x', 'https://other.example/']) {
+    assert.equal(resolveAgainstBase(target, 'https://example.com/'), target);
+  }
+  assert.equal(resolveAgainstBase('a.png', '/local/'), 'a.png');
+  assert.equal(resolveAgainstBase('a.png', null), 'a.png');
+});
+
+test('parseHtml extracts CSS url(...) and @import refs from <style> bodies and style attributes', () => {
+  const { refs } = parseHtml(lines(
+    '<html><head>',
+    '<style>',
+    '  @import "theme.css";',
+    '  @import url(print.css) print;',
+    '  body{background:url(\'img/bg.png\')}',
+    '  /* url(missing.png) */ .a{background:url( "img/a.png" )}',
+    '  .d{background:url(data:image/png;base64,AAAA)} .e{background:url()} .f{background:myurl(x.png)}',
+    '</style>',
+    '<STYLE media="print">.p { background: url(  img/p.png  ) }</STYLE>',
+    '</head><body>',
+    '<div style="background-image: url(img/x.png)"><span style=\'background:url("img/y.png"), url(&quot;img/z.png&quot;)\'></span></div>',
+    '<!-- <div style="background:url(commented.png)"></div> -->',
+    '<div style="color:red"></div><a href="b.html" style="background:url(c.png)">b</a>',
+    '</body></html>',
+  ));
+  assert.deepEqual(refs, [
+    { target: 'theme.css', line: 3, column: 3 },
+    { target: 'print.css', line: 4, column: 11 },
+    { target: 'img/bg.png', line: 5, column: 19 },
+    { target: 'img/a.png', line: 6, column: 40 },
+    { target: 'img/p.png', line: 9, column: 39 },
+    { target: 'img/x.png', line: 11, column: 31 },
+    { target: 'img/y.png', line: 11, column: 71 },
+    { target: 'img/z.png', line: 11, column: 89 },
+    { target: 'b.html', line: 13, column: 33 },
+    { target: 'c.png', line: 13, column: 65 },
+  ]);
+});
+
+test('CSS url(...) refs are checked: missing files are broken, data: and comments are skipped', async (t) => {
+  const dir = await fixture(t, {
+    'site/index.html': lines(
+      '<style>body{background:url(\'img/bg.png\')}</style>',
+      '<div style="background-image: url(img/x.png)"></div>',
+      '<style>/* url(missing.png) */ .i{background:url(data:image/gif;base64,R0lGOD)}</style>',
+      '<style>.w{background:url(https://example.com/w.png)} .r{background:url(/root.png)}</style>',
+    ),
+    'site/img/bg.png': '',
+    'root.png': '',
+  });
+  const findings = await checkLocalLinks(dir);
+  assert.deepEqual(brief(findings), [
+    ['site/index.html', 1, 'img/bg.png', 'ok'],
+    ['site/index.html', 2, 'img/x.png', 'broken'],
+    ['site/index.html', 4, '/root.png', 'ok'],
+  ]);
+  assert.deepEqual(findings[1], {
+    file: 'site/index.html', line: 2, target: 'img/x.png', status: 'broken', reason: 'file not found: site/img/x.png',
+  });
 });
 
 test('publicCandidates strips ./ and / and refuses to escape the public directory', () => {

@@ -14,6 +14,11 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
 
 - **Local links** in Markdown and HTML files: relative paths, images and assets,
   and `#anchor` fragments (GitHub-style heading slugs plus HTML `id` / `<a name>`).
+  HTML pages also have their CSS `url(...)` / `@import` references checked, both in
+  `<style>` blocks and in `style="..."` attributes (`data:` URIs are skipped). Pages
+  also honor `<base href>`: a base starting with `/` resolves against the site root,
+  any other relative base resolves against the page's own directory, and with an
+  absolute `http(s)` base, relative refs are checked as external URLs.
 - **External links** (`http://` / `https://`) via the built-in `fetch`, with
   de-duplication, bounded concurrency, timeouts, and retries.
 - **Social cards** (opt-in): Open Graph, Twitter Card, canonical, and favicon tags in HTML pages.
