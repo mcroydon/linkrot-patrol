@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { loadConfig, mergeConfig } from './config.js';
 import { checkExternalLinks } from './http-check.js';
 import { createIgnoreMatcher, toPosixRelative } from './ignore.js';
-import { checkLocalLinks, documentKind, parseHtml } from './local-check.js';
+import { checkLocalLinks, documentKind, parseHtml, withoutIgnored } from './local-check.js';
 import { parseMarkdown } from './markdown.js';
 import { formatGithub, formatJson, formatMarkdown, formatText, hasFailures } from './report.js';
 import { formatSarif } from './sarif.js';
@@ -216,10 +216,11 @@ async function collectExternalRefs(rootDir, ignoreNames) {
   for (const abs of files) {
     const source = await readFile(abs, 'utf8').catch(() => null);
     if (source === null) continue;
-    const found = documentKind(abs) === 'html'
+    const kind = documentKind(abs);
+    const found = kind === 'html'
       ? parseHtml(source).refs
       : parseMarkdown(source).links.map((l) => ({ target: l.url, line: l.line }));
-    for (const ref of found) {
+    for (const ref of withoutIgnored(found, source, kind)) {
       if (/^https?:\/\//i.test(ref.target.trim())) refs.push({ file: rel(abs), line: ref.line, target: ref.target });
     }
   }
