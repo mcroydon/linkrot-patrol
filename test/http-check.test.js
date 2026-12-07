@@ -179,3 +179,111 @@ test('malformed http URLs are broken, empty input does nothing, and redirects ar
   assert.equal(init.redirect, 'follow');
   assert.deepEqual(init.headers, { 'user-agent': 'linkrot-patrol' });
 });
+
+// --- checkRedirects ---------------------------------------------------------
+
+const redirect = (status, location) => new Response(null, { status, headers: location ? { location } : {} });
+const redir = { ...base, retries: 0, checkRedirects: true };
+const checkOne = (target, fetchImpl, extra = {}) =>
+  checkExternalLinks([{ file: 'r.md', line: 1, target }], { ...redir, fetchImpl, ...extra }).then(([f]) => f);
+
+test('checkRedirects: a 301 chain ending in 200 is a warning with finalUrl and hop count', async () => {
+  const { fetchImpl, calls } = fakeFetch({
+    'https://old.test/a': () => redirect(301, 'https://mid.test/b'),
+    'https://mid.test/b': () => redirect(302, 'https://new.test/c'),
+    'https://new.test/c': (_m, _n, init) => { assert.equal(init.redirect, 'manual'); return 200; },
+  });
+  const f = await checkOne('https://old.test/a', fetchImpl);
+  assert.deepEqual(
+    [f.status, f.httpStatus, f.reason, f.finalUrl, f.redirects],
+    ['warning', 200, 'permanent redirect (301) to https://new.test/c', 'https://new.test/c', 2],
+  );
+  assert.equal(calls.length, 3);
+});
+
+test('checkRedirects: a 308 with a relative Location resolves against the current URL', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://site.test/docs/old': () => redirect(308, '../guide/new?x=1'),
+    'https://site.test/guide/new?x=1': () => 200,
+  });
+  const f = await checkOne('https://site.test/docs/old', fetchImpl);
+  assert.equal(f.status, 'warning');
+  assert.equal(f.reason, 'permanent redirect (308) to https://site.test/guide/new?x=1');
+  assert.equal(f.finalUrl, 'https://site.test/guide/new?x=1');
+  assert.equal(f.redirects, 1);
+});
+
+test('checkRedirects: temporary redirects stay ok but include finalUrl', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://t.test/': () => redirect(302, '/login'),
+    'https://t.test/login': () => 200,
+    'https://plain.test/': () => 200,
+  });
+  const f = await checkOne('https://t.test/', fetchImpl);
+  assert.deepEqual([f.status, f.httpStatus, f.reason, f.finalUrl, f.redirects], ['ok', 200, null, 'https://t.test/login', 1]);
+  const plain = await checkOne('https://plain.test/', fetchImpl);
+  assert.equal(plain.finalUrl, undefined, 'no redirect, no finalUrl');
+});
+
+test('checkRedirects: a redirect ending in 404 is broken', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://gone.test/': () => redirect(301, 'https://gone.test/missing'),
+    'https://gone.test/missing': () => 404,
+  });
+  const f = await checkOne('https://gone.test/', fetchImpl);
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['broken', 404, 'HTTP 404']);
+});
+
+test('checkRedirects: loops and chains beyond maxRedirects are broken', async () => {
+  const { fetchImpl, calls } = fakeFetch({
+    'https://loop.test/a': () => redirect(302, 'https://loop.test/b'),
+    'https://loop.test/b': () => redirect(302, 'https://loop.test/a'),
+  });
+  const f = await checkOne('https://loop.test/a', fetchImpl);
+  assert.deepEqual([f.status, f.reason], ['broken', 'too many redirects']);
+  assert.equal(calls.length, 11, 'default cap of 10 hops');
+
+  const chain = fakeFetch({
+    'https://c.test/1': () => redirect(301, '/2'),
+    'https://c.test/2': () => redirect(301, '/3'),
+    'https://c.test/3': () => 200,
+  });
+  assert.equal((await checkOne('https://c.test/1', chain.fetchImpl, { maxRedirects: 1 })).reason, 'too many redirects');
+  assert.equal((await checkOne('https://c.test/1', chain.fetchImpl, { maxRedirects: 2 })).status, 'warning');
+});
+
+test('checkRedirects: a 3xx without Location is broken', async () => {
+  const { fetchImpl } = fakeFetch({ 'https://noloc.test/': () => redirect(307) });
+  const f = await checkOne('https://noloc.test/', fetchImpl);
+  assert.deepEqual([f.status, f.httpStatus, f.reason], ['broken', 307, 'redirect without Location']);
+});
+
+test('checkRedirects: HEAD 405 falls back to GET mid-chain', async () => {
+  const { fetchImpl, calls } = fakeFetch({
+    'https://h.test/': () => redirect(301, 'https://h.test/next'),
+    'https://h.test/next': (m) => (m === 'HEAD' ? 405 : redirect(302, 'https://h.test/end')),
+    'https://h.test/end': () => 200,
+  });
+  const f = await checkOne('https://h.test/', fetchImpl);
+  assert.deepEqual([f.status, f.finalUrl, f.redirects], ['warning', 'https://h.test/end', 2]);
+  assert.deepEqual(calls, [
+    ['HEAD', 'https://h.test/'], ['HEAD', 'https://h.test/next'], ['GET', 'https://h.test/next'], ['HEAD', 'https://h.test/end'],
+  ]);
+});
+
+test('checkRedirects: transient failures mid-chain are retried', async () => {
+  const { fetchImpl } = fakeFetch({
+    'https://rt.test/': () => redirect(301, 'https://rt.test/x'),
+    'https://rt.test/x': (_m, n) => (n === 1 ? 503 : 200),
+  });
+  const f = await checkOne('https://rt.test/', fetchImpl, { retries: 1 });
+  assert.deepEqual([f.status, f.httpStatus], ['warning', 200]);
+});
+
+test('checkRedirects off: fetch follows redirects and findings have no redirect fields', async () => {
+  const inits = [];
+  const { fetchImpl } = fakeFetch({ 'https://off.test/': (_m, _n, init) => { inits.push(init); return 200; } });
+  const f = await checkOne('https://off.test/', fetchImpl, { checkRedirects: false });
+  assert.deepEqual(inits.map((i) => i.redirect), ['follow']);
+  assert.deepEqual(Object.keys(f), ['file', 'line', 'target', 'status', 'httpStatus', 'reason']);
+});

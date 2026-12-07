@@ -210,6 +210,33 @@ test('external links are checked via fetchImpl unless --offline', async (t) => {
   assert.equal(calls.length, 0);
 });
 
+test('--check-redirects warns on permanent redirects; --strict turns that into exit 1', async (t) => {
+  const dir = await fixture(t, { 'index.md': '[moved](https://example.com/old)\n' });
+  const inits = [];
+  const fetchImpl = async (url, init) => {
+    inits.push(init.redirect);
+    if (url === 'https://example.com/old') return new Response(null, { status: 301, headers: { location: '/new' } });
+    return new Response(null, { status: 200 });
+  };
+  const strict = await run([dir, '--check-redirects', '--strict'], { fetchImpl });
+  assert.equal(strict.code, 1);
+  assert.match(strict.out, /permanent redirect \(301\) to https:\/\/example\.com\/new/);
+
+  const lenient = await run([dir, '--check-redirects', '--format', 'json'], { fetchImpl });
+  assert.equal(lenient.code, 0);
+  const [finding] = JSON.parse(lenient.out).findings;
+  assert.deepEqual([finding.status, finding.finalUrl, finding.redirects], ['warning', 'https://example.com/new', 1]);
+
+  inits.length = 0;
+  assert.equal((await run([dir, '--strict'], { fetchImpl })).code, 0, 'without the flag redirects are not inspected');
+  assert.deepEqual(inits, ['follow']);
+
+  const cfgDir = await fixture(t, {
+    'index.md': '[moved](https://example.com/old)\n', '.linkrotpatrol.json': JSON.stringify({ checkRedirects: true, strict: true }),
+  });
+  assert.equal((await run([cfgDir], { fetchImpl })).code, 1);
+});
+
 test('parseCliArgs records explicit flags and new options', () => {
   const opts = parseCliArgs(['--format=json', '--strict', '--ignore-url', 'a.test', '--ignore-url=b.test',
     '--sitemap', '--config', 'cfg.json', '--timeout', '5']);

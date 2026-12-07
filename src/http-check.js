@@ -6,6 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const DEFAULTS = { concurrency: 5, timeoutMs: 10_000, retries: 2, retryDelayMs: 500 };
 const HEAD_UNSUPPORTED = new Set([405, 501]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const PERMANENT_REDIRECTS = new Set([301, 308]);
 
 /**
  * Check every http/https reference in `refs` (`{ file, line, target }`); other
@@ -14,9 +16,12 @@ const HEAD_UNSUPPORTED = new Set([405, 501]);
  * `retries` (extra attempts on 429/5xx/network errors, default 2),
  * `retryDelayMs` (base for exponential backoff, default 500),
  * `ignorePatterns` (strings matched as substrings, or RegExps), `headers`,
- * and `fetchImpl` (defaults to global `fetch`).
+ * `fetchImpl` (defaults to global `fetch`), `checkRedirects` (follow redirects
+ * by hand and warn on 301/308, default false), and `maxRedirects` (default 10).
  * Returns findings `{ file, line, target, status, httpStatus, reason }` in input
- * order, where status is 'ok', 'broken', or 'skipped'.
+ * order, where status is 'ok', 'broken', 'warning', or 'skipped'. With
+ * `checkRedirects`, redirected ok/warning findings also carry `finalUrl` and
+ * `redirects` (hop count).
  */
 export async function checkExternalLinks(refs, options = {}) {
   const opts = { ...options };
@@ -64,9 +69,14 @@ async function checkUrl(url, fetchImpl, opts) {
   for (let attempt = 0; ; attempt++) {
     let result;
     try {
-      const status = await request(url, fetchImpl, opts);
-      result = status < 400 ? ok(status) : broken(status, `HTTP ${status}`);
-      result.retryable = status === 429 || status >= 500;
+      const { status, reason, finalUrl, redirects, permanent } = await request(url, fetchImpl, opts);
+      if (reason) result = broken(status, reason);
+      else result = status < 400 ? ok(status) : broken(status, `HTTP ${status}`);
+      result.retryable = !reason && (status === 429 || status >= 500);
+      if (redirects > 0 && result.status === 'ok') {
+        if (permanent) Object.assign(result, { status: 'warning', reason: `permanent redirect (${permanent}) to ${finalUrl}` });
+        Object.assign(result, { finalUrl, redirects });
+      }
     } catch (err) {
       result = broken(null, describeError(err, opts.timeoutMs));
       result.retryable = true;
@@ -78,19 +88,42 @@ async function checkUrl(url, fetchImpl, opts) {
   }
 }
 
+// Resolves to `{ status }`, plus `finalUrl`, `redirects` (hop count), and
+// `permanent` (first 301/308 seen, or null) when following redirects by hand;
+// `reason` is set when the redirect chain itself is broken.
 async function request(url, fetchImpl, opts) {
-  const send = async (method) => {
-    const res = await fetchImpl(url, {
+  const manual = Boolean(opts.checkRedirects);
+  const send = async (target, method) => {
+    const res = await fetchImpl(target, {
       method,
-      redirect: 'follow',
+      redirect: manual ? 'manual' : 'follow',
       headers: opts.headers,
       signal: AbortSignal.timeout(opts.timeoutMs),
     });
-    await res.body?.cancel?.().catch(() => {}); // only the status matters
-    return res.status;
+    await res.body?.cancel?.().catch(() => {}); // only the status (and Location) matter
+    return res;
   };
-  const status = await send('HEAD');
-  return HEAD_UNSUPPORTED.has(status) ? send('GET') : status;
+  const hop = async (target) => {
+    const res = await send(target, 'HEAD');
+    return HEAD_UNSUPPORTED.has(res.status) ? send(target, 'GET') : res;
+  };
+  if (!manual) return { status: (await hop(url)).status };
+
+  const maxRedirects = Math.max(0, Math.floor(Number(opts.maxRedirects ?? 10)) || 0);
+  let current = url;
+  let redirects = 0;
+  let permanent = null;
+  for (;;) {
+    const res = await hop(current);
+    const { status } = res;
+    if (!REDIRECT_STATUSES.has(status)) return { status, finalUrl: current, redirects, permanent };
+    const location = res.headers?.get?.('location');
+    if (!location) return { status, reason: 'redirect without Location' };
+    if (redirects >= maxRedirects) return { status, reason: 'too many redirects' };
+    if (!permanent && PERMANENT_REDIRECTS.has(status)) permanent = status;
+    current = new URL(location, current).href;
+    redirects++;
+  }
 }
 
 function parseUrl(raw) {

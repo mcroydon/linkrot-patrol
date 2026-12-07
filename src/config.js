@@ -27,6 +27,7 @@ const SCHEMA = {
   offline: [isBoolean, 'a boolean'],
   format: [(v) => FORMATS.includes(v), `one of ${FORMATS.map((f) => `"${f}"`).join(', ')}`],
   onlyFailures: [isBoolean, 'a boolean'],
+  checkRedirects: [isBoolean, 'a boolean'],
 };
 
 /**
