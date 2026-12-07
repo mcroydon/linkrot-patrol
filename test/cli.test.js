@@ -659,6 +659,25 @@ test('--accept-status (or config acceptStatus) makes matching external statuses 
   });
 });
 
+test('--check-fragments with --strict exits 1 on a missing external fragment', async (t) => {
+  const dir = await fixture(t, { 'index.md': '[a](https://docs.test/page#gone)\n' });
+  const fetchImpl = async (url, init) => (init.method === 'GET'
+    ? new Response('<h2 id="here">Here</h2>', { status: 200, headers: { 'content-type': 'text/html' } })
+    : new Response(null, { status: 200 }));
+  const opts = parseCliArgs(['--check-fragments']);
+  assert.equal(opts.checkFragments, true);
+  assert.ok(opts.explicit.has('checkFragments'));
+  assert.match(USAGE, /--check-fragments/);
+  const without = await run([dir, '--strict', '--format', 'json'], { fetchImpl });
+  assert.equal(without.code, 0);
+  const strict = await run([dir, '--strict', '--check-fragments', '--format', 'json'], { fetchImpl });
+  assert.equal(strict.code, 1);
+  const [finding] = JSON.parse(strict.out).findings.filter((f) => f.target.startsWith('https:'));
+  assert.equal(finding.status, 'warning');
+  assert.equal(finding.reason, 'fragment "#gone" not found');
+  assert.equal((await run([dir, '--check-fragments', '--format', 'json'], { fetchImpl })).code, 0);
+});
+
 test('--quiet writes nothing on a clean run', async (t) => {
   const dir = await fixture(t, { 'index.md': '[a](a.md)\n', 'a.md': '# A\n' });
   const { code, out, err } = await run([dir, '--offline', '--quiet']);
