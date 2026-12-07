@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_CACHE_TTL_SECONDS, loadCache, saveCache } from './cache.js';
 import { loadConfig, mergeConfig } from './config.js';
-import { checkExternalLinks } from './http-check.js';
+import { checkExternalLinks, isExternalTarget } from './http-check.js';
 import { toPosixRelative } from './ignore.js';
 import {
   checkLocalLinks, documentKind, expandTargets, parseCss, parseHtml, resolveAgainstBase, resolvePublicDirs, withoutIgnored,
@@ -280,7 +280,7 @@ export async function runCli(argv = [], io = {}) {
 
 export class UsageError extends Error {}
 
-// Gather `{ file, line, target }` for every http(s) link in Markdown/HTML files
+// Gather `{ file, line, target }` for every http(s) or protocol-relative (`//host/path`) link in Markdown/HTML files
 // under `rootDir`, or only in `files` (absolute paths) when given.
 async function collectExternalRefs(rootDir, ignoreNames, files) {
   const rel = (abs) => toPosixRelative(rootDir, abs);
@@ -297,7 +297,7 @@ async function collectExternalRefs(rootDir, ignoreNames, files) {
     for (const ref of found) {
       // Relative HTML refs under an absolute http(s) <base href> become external URLs.
       const target = html ? resolveAgainstBase(ref.target, html.base) : ref.target;
-      if (/^https?:\/\//i.test(target.trim())) refs.push({ file: rel(abs), line: ref.line, target });
+      if (isExternalTarget(target)) refs.push({ file: rel(abs), line: ref.line, target });
     }
   }
   return refs;

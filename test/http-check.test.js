@@ -30,13 +30,46 @@ test('ignores non-http schemes and relative links, preserving input order', asyn
     { file: 'a.md', line: 3, target: './local.md' },
     { file: 'a.md', line: 4, target: 'ftp://files.test/f' },
     { file: 'b.md', line: 5, target: ' HTTP://b.test/x ' },
-    { file: 'b.md', line: 6, target: '//cdn.test/x.js' },
+    { file: 'b.md', line: 6, target: '///cdn.test/x.js' },
+    { file: 'b.md', line: 7, target: '/local' },
   ], { ...base, fetchImpl });
   assert.deepEqual(brief(findings), [
     ['a.md', 2, 'https://a.test/', 'ok', 200, null],
     ['b.md', 5, ' HTTP://b.test/x ', 'broken', 404, 'HTTP 404'],
   ]);
   assert.deepEqual(calls, [['HEAD', 'https://a.test/'], ['HEAD', 'http://b.test/x']]);
+});
+
+test('protocol-relative refs are fetched as https and reported as written', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://cdn.example.com/a.js': () => 200 });
+  const findings = await checkExternalLinks([{ target: '//cdn.example.com/a.js' }], { ...base, fetchImpl });
+  assert.deepEqual(calls, [['HEAD', 'https://cdn.example.com/a.js']]);
+  assert.deepEqual(brief(findings), [[undefined, undefined, '//cdn.example.com/a.js', 'ok', 200, null]]);
+});
+
+test('protocol-relative and https forms of a URL share one fetch', async () => {
+  const { fetchImpl, calls } = fakeFetch({ 'https://x.test/a': () => 404 });
+  const findings = await checkExternalLinks([
+    { file: 'a.html', line: 1, target: '//x.test/a' },
+    { file: 'a.html', line: 2, target: 'https://x.test/a' },
+    { file: 'a.html', line: 3, target: '//x.test/a#frag' },
+  ], { ...base, fetchImpl });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(brief(findings), [
+    ['a.html', 1, '//x.test/a', 'broken', 404, 'HTTP 404'],
+    ['a.html', 2, 'https://x.test/a', 'broken', 404, 'HTTP 404'],
+    ['a.html', 3, '//x.test/a#frag', 'broken', 404, 'HTTP 404'],
+  ]);
+});
+
+test('ignore patterns apply to protocol-relative refs (raw and resolved)', async () => {
+  const { fetchImpl, calls } = fakeFetch({});
+  const findings = await checkExternalLinks([
+    { file: 'a.html', line: 1, target: '//cdn.example.com/a.js' },
+    { file: 'a.html', line: 2, target: '//other.test/b.js' },
+  ], { ...base, fetchImpl, ignorePatterns: ['cdn.example.com', /^https:\/\/other\.test\//] });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(findings.map((f) => f.status), ['skipped', 'skipped']);
 });
 
 test('identical URLs are fetched once and mapped to every location', async () => {

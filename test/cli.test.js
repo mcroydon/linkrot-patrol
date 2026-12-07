@@ -188,7 +188,25 @@ test('external http(s) url() refs in .css files are checked online', async (t) =
   const fetchImpl = async (url) => { calls.push(url); return { status: 200, body: null }; };
   const { code } = await run(['site'], { cwd: dir, fetchImpl });
   assert.equal(code, 0);
-  assert.deepEqual(calls, ['https://cdn.example/x.woff2']);
+  assert.deepEqual(calls.sort(), ['https://cdn.example/x.woff2', 'https://cdn.example/y.png']);
+});
+
+test('protocol-relative refs are checked as https online and ignored offline', async (t) => {
+  const dir = await fixture(t, {
+    'page.html': '<html><body>\n<script src="//cdn.test/x.js"></script>\n</body></html>\n',
+  });
+  const calls = [];
+  const notFound = async (url) => { calls.push(url); return { status: 404, body: null }; };
+  const online = await run(['page.html', '--format', 'json'], { cwd: dir, fetchImpl: notFound });
+  assert.equal(online.code, 1);
+  assert.deepEqual(calls, ['https://cdn.test/x.js']);
+  assert.deepEqual(JSON.parse(online.out).findings.map((f) => [f.file, f.line, f.target, f.status]),
+    [['page.html', 2, '//cdn.test/x.js', 'broken']]);
+
+  const offline = await run(['page.html', '--offline', '--format', 'json'], { cwd: dir, fetchImpl: notFound });
+  assert.equal(offline.code, 0);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(offline.out).findings, []);
 });
 
 test('a single Markdown file target reports only its links, relative to cwd', async (t) => {

@@ -29,7 +29,8 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   de-duplication, bounded concurrency, timeouts, and retries. Retries on 429/503
   honor a `Retry-After` header (seconds or HTTP-date, capped at 30s); a link that
   is still rate limited (HTTP 429) after the last retry is reported as skipped,
-  not broken.
+  not broken. Protocol-relative links (`//cdn.example.com/lib.js`) are checked as
+  `https://` URLs and reported as written.
 - **Social cards** (opt-in): Open Graph, Twitter Card, canonical, and favicon tags in HTML pages.
 
 ## CLI usage
