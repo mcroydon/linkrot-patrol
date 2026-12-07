@@ -6,6 +6,7 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   - [Options](#options)
   - [Exit codes](#exit-codes)
   - [Output formats](#output-formats)
+- [GitHub Action](#github-action)
 - [Library usage (ESM)](#library-usage-esm)
 - [Development](#development)
 
@@ -20,7 +21,8 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
 ## CLI usage
 
 ```sh
-npx linkrot-patrol [path...] [options]
+npx linkrot-patrol [path...] [options]   # no install needed
+npm install --save-dev linkrot-patrol    # or pin it in your project
 ```
 
 Each `path` is a directory (walked recursively) or a single Markdown/HTML file;
@@ -114,6 +116,39 @@ Every finding has the shape `{ file, line, target, status, reason }`, where
   `warning` findings become `warning` results (rule `linkrot/link-warning`);
   `ok`/`skipped` findings are omitted. File URIs are relative to `%SRCROOT%`.
   For example: `npx linkrot-patrol . --offline --format sarif > linkrot.sarif`.
+
+## GitHub Action
+
+The repository root is a composite action ([`action.yml`](action.yml)) that runs
+the bundled CLI with no install step, using the runner's Node.js (20+; add
+`actions/setup-node` first if your runner's Node is older). It defaults to
+`--format github --only-failures`, so broken links appear as inline PR annotations,
+and the step fails when the CLI exits non-zero.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: mcroydon/linkrot-patrol@main   # or pin a release tag / commit SHA
+  with:
+    path: docs
+    offline: true
+    strict: true
+    ignore: drafts, examples/**
+```
+
+| Input | Default | Maps to |
+| --- | --- | --- |
+| `path` | `.` | Positional paths (whitespace-separated) |
+| `format` | `github` | `--format` |
+| `offline`, `social`, `sitemap`, `strict` | `false` | `--offline`, `--social`, `--sitemap`, `--strict` |
+| `only-failures` | `true` | `--only-failures` |
+| `base-url`, `public-dir`, `config` | | `--base-url`, `--public-dir`, `--config` |
+| `ignore` | | `--ignore`, once per comma-separated entry |
+| `ignore-url` | | `--ignore-url`, once per comma-separated entry |
+| `args` | | Extra flags, split on whitespace (e.g. `--timeout 5000 --check-redirects`) |
+
+The action writes its report to the step log. To upload SARIF to code scanning,
+run the CLI in a `run:` step so you can redirect the output to a file:
+`npx linkrot-patrol . --offline --format sarif > linkrot.sarif`.
 
 ## Library usage (ESM)
 
