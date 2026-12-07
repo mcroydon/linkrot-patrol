@@ -39,7 +39,8 @@ export function documentKind(file) {
  * walking `root`; targets still resolve against the whole filesystem).
  * Returns findings `{ file, line, target, status, reason }` where status is
  * 'ok', 'broken', or 'skipped' (anchor could not be verified). External URLs
- * (any scheme, or protocol-relative `//host`) are not reported.
+ * (any scheme, or protocol-relative `//host`) are not reported here; the HTTP
+ * checker handles http(s) and protocol-relative ones.
  */
 export async function checkLocalLinks(root, options = {}) {
   const rootDir = path.resolve(root);

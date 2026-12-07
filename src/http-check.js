@@ -10,8 +10,18 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const PERMANENT_REDIRECTS = new Set([301, 308]);
 
 /**
- * Check every http/https reference in `refs` (`{ file, line, target }`); other
- * schemes and relative links are ignored.
+ * True when `target` is an absolute http(s) URL or a protocol-relative
+ * reference (`//host/path`, but not `///path`).
+ */
+export function isExternalTarget(target) {
+  const raw = typeof target === 'string' ? target.trim() : '';
+  return /^https?:\/\//i.test(raw) || /^\/\/[^/]/.test(raw);
+}
+
+/**
+ * Check every http/https reference in `refs` (`{ file, line, target }`);
+ * protocol-relative refs (`//host/path`) are checked as https, while other
+ * schemes and relative links are ignored. Findings keep `target` as written.
  * Options: `concurrency` (default 5), `timeoutMs` (per request, default 10000),
  * `retries` (extra attempts on 429/5xx/network errors, default 2),
  * `retryDelayMs` (base for exponential backoff, default 500),
@@ -47,8 +57,9 @@ export async function checkExternalLinks(refs, options = {}) {
   const pending = [];
   for (const ref of refs ?? []) {
     const raw = typeof ref?.target === 'string' ? ref.target.trim() : '';
-    if (!/^https?:\/\//i.test(raw)) continue;
-    const url = parseUrl(raw);
+    if (!isExternalTarget(raw)) continue;
+    // Protocol-relative refs (`//host/path`) are fetched and deduplicated as https.
+    const url = parseUrl(raw.startsWith('//') ? `https:${raw}` : raw);
     const key = url ? url.href : `invalid:${raw}`;
     external.push({ ref, key });
     if (results.has(key)) continue;
