@@ -23,7 +23,10 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   relative to the stylesheet's own directory (root-relative `/...` refs resolve
   against the site root, then `--public-dir`). Comments and `data:` URIs are skipped.
 - **External links** (`http://` / `https://`) via the built-in `fetch`, with
-  de-duplication, bounded concurrency, timeouts, and retries.
+  de-duplication, bounded concurrency, timeouts, and retries. Retries on 429/503
+  honor a `Retry-After` header (seconds or HTTP-date, capped at 30s); a link that
+  is still rate limited (HTTP 429) after the last retry is reported as skipped,
+  not broken.
 - **Social cards** (opt-in): Open Graph, Twitter Card, canonical, and favicon tags in HTML pages.
 
 ## CLI usage

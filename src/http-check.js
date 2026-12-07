@@ -22,7 +22,11 @@ const PERMANENT_REDIRECTS = new Set([301, 308]);
  * results are read from or written to it), and `now` (clock for cache
  * `checkedAt` timestamps, default `Date.now`), and `acceptStatus` (integer
  * HTTP statuses, e.g. `[403, 999]`, whose final non-redirect response counts as
- * ok with reason `accepted status <code>`; accepted statuses are never retried).
+ * ok with reason `accepted status <code>`; accepted statuses are never retried),
+ * `maxRetryAfterMs` (cap on a 429/503 `Retry-After` wait, default 30000; larger,
+ * missing, or invalid values fall back to the backoff), and `sleepImpl` (delay
+ * function, default `node:timers/promises` setTimeout). A URL whose every
+ * attempt got HTTP 429 is `skipped` (reason `rate limited (HTTP 429)`).
  * Returns findings `{ file, line, target, status, httpStatus, reason }` in input
  * order, where status is 'ok', 'broken', 'warning', or 'skipped'. With
  * `checkRedirects`, redirected ok/warning findings also carry `finalUrl` and
@@ -94,10 +98,14 @@ export async function checkExternalLinks(refs, options = {}) {
 
 async function checkUrl(url, fetchImpl, opts) {
   const retries = Math.max(0, Math.floor(Number(opts.retries)) || 0);
+  const sleepImpl = typeof opts.sleepImpl === 'function' ? opts.sleepImpl : sleep;
+  let rateLimited = true; // every attempt so far ended in HTTP 429
   for (let attempt = 0; ; attempt++) {
     let result;
+    let retryAfter = null;
     try {
-      const { status, reason, finalUrl, redirects, permanent } = await request(url, fetchImpl, opts);
+      const { status, reason, finalUrl, redirects, permanent, headers } = await request(url, fetchImpl, opts);
+      if (status === 429 || status === 503) retryAfter = parseRetryAfter(headers?.get?.('retry-after'), opts);
       const accepted = !reason && opts.acceptStatus?.includes(status);
       if (reason) result = broken(status, reason);
       else if (accepted) result = { status: 'ok', httpStatus: status, reason: `accepted status ${status}` };
@@ -112,13 +120,35 @@ async function checkUrl(url, fetchImpl, opts) {
       result.retryable = true;
     }
     const { retryable, ...finding } = result;
-    if (!retryable || attempt >= retries) return finding;
-    const delay = Number(opts.retryDelayMs) * 2 ** attempt;
-    if (delay > 0) await sleep(delay);
+    rateLimited &&= finding.status === 'broken' && finding.httpStatus === 429 && finding.reason === 'HTTP 429';
+    if (!retryable || attempt >= retries) {
+      return rateLimited ? { status: 'skipped', httpStatus: 429, reason: 'rate limited (HTTP 429)' } : finding;
+    }
+    const delay = retryAfter ?? Number(opts.retryDelayMs) * 2 ** attempt;
+    if (delay > 0) await sleepImpl(delay);
   }
 }
 
-// Resolves to `{ status }`, plus `finalUrl`, `redirects` (hop count), and
+// Parse a Retry-After header (delta-seconds or HTTP-date) into milliseconds.
+// Returns null when missing, unparseable, negative, or above `maxRetryAfterMs`
+// (default 30000), so the caller falls back to exponential backoff.
+function parseRetryAfter(value, opts) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const text = value.trim();
+  let ms;
+  if (/^[+-]?\d+(\.\d+)?$/.test(text)) {
+    ms = Number(text) * 1000;
+  } else {
+    const at = /[a-z]/i.test(text) ? Date.parse(text) : NaN;
+    if (Number.isNaN(at)) return null;
+    ms = at - (typeof opts.now === 'function' ? opts.now : Date.now)();
+  }
+  const cap = Number(opts.maxRetryAfterMs ?? 30_000);
+  if (!Number.isFinite(ms) || ms < 0 || ms > cap) return null;
+  return Math.ceil(ms);
+}
+
+// Resolves to `{ status, headers }`, plus `finalUrl`, `redirects` (hop count), and
 // `permanent` (first 301/308 seen, or null) when following redirects by hand;
 // `reason` is set when the redirect chain itself is broken.
 async function request(url, fetchImpl, opts) {
@@ -137,7 +167,10 @@ async function request(url, fetchImpl, opts) {
     const res = await send(target, 'HEAD');
     return HEAD_UNSUPPORTED.has(res.status) ? send(target, 'GET') : res;
   };
-  if (!manual) return { status: (await hop(url)).status };
+  if (!manual) {
+    const res = await hop(url);
+    return { status: res.status, headers: res.headers };
+  }
 
   const maxRedirects = Math.max(0, Math.floor(Number(opts.maxRedirects ?? 10)) || 0);
   let current = url;
@@ -145,8 +178,8 @@ async function request(url, fetchImpl, opts) {
   let permanent = null;
   for (;;) {
     const res = await hop(current);
-    const { status } = res;
-    if (!REDIRECT_STATUSES.has(status)) return { status, finalUrl: current, redirects, permanent };
+    const { status, headers } = res;
+    if (!REDIRECT_STATUSES.has(status)) return { status, headers, finalUrl: current, redirects, permanent };
     const location = res.headers?.get?.('location');
     if (!location) return { status, reason: 'redirect without Location' };
     if (redirects >= maxRedirects) return { status, reason: 'too many redirects' };
