@@ -1,6 +1,10 @@
 apiVersion: ffimpl/v1alpha1
 name: linkrot-patrol
 
+state:
+  backend: sqlite
+  path: .factory/state.db
+
 trust:
   authorized_actors: [mcroydon]
   allowed_associations: [OWNER, MEMBER, COLLABORATOR]
