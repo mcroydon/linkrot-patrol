@@ -17,6 +17,8 @@ const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const TAG = /<([A-Za-z][A-Za-z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 const ATTR = /([^\s"'=<>\/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const LINK_ATTRS = new Set(['href', 'src', 'srcset', 'poster']);
+// GitHub source-line fragments: #L10, #L10-L20, optionally with column suffixes (#L3C2-L4C7).
+const LINE_FRAGMENT = /^L(\d+)(?:C\d+)?(?:-L(\d+)(?:C\d+)?)?$/;
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 /** 'markdown' | 'html' | 'css' | null, based on the file extension. */
@@ -49,13 +51,15 @@ export async function checkLocalLinks(root, options = {}) {
   const files = await expandTargets(rootDir, options.files ?? [rootDir], { ignore: options.ignore });
   const cache = new Map();
   const load = (abs) => cache.get(abs) ?? cache.set(abs, loadDocument(abs)).get(abs);
+  const lineCounts = new Map(); // source files linked with `#L<n>` fragments, read at most once
+  const lineCount = (abs) => lineCounts.get(abs) ?? lineCounts.set(abs, countFileLines(abs)).get(abs);
   // `_readdir` is an internal test hook (not a user-facing option).
   const listDir = createDirLister(options._readdir ?? readdir);
   const findings = [];
   for (const abs of files) {
     const doc = await load(abs);
     for (const ref of doc.refs) {
-      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, listDir, publicDirs, base: doc.base });
+      const result = await checkReference(ref.target, abs, { rootDir, extensions, load, lineCount, listDir, publicDirs, base: doc.base });
       if (result) findings.push({ file: relative(rootDir, abs), line: ref.line, target: ref.target, ...result });
     }
     // Markdown reference links whose label has no definition (no network needed).
@@ -264,7 +268,7 @@ export function publicCandidates(publicDirs, target) {
 }
 
 // `base` is the HTML document's `<base href>` (null for Markdown or when absent).
-async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, listDir, publicDirs = [], base = null }) {
+async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load, lineCount, listDir, publicDirs = [], base = null }) {
   const raw = rawTarget.trim();
   if (!raw || SCHEME.test(raw) || raw.startsWith('//')) return null;
   // Relative refs under an external base are external URLs (see resolveAgainstBase).
@@ -306,13 +310,39 @@ async function checkReference(rawTarget, sourceAbs, { rootDir, extensions, load,
   const docFile = resolved.directory ? resolved.index : resolved.file;
   if (!docFile) return skipped('cannot verify anchor in a directory without an index document');
   const kind = documentKind(docFile);
-  if (!kind || kind === 'css') return skipped(`anchors are not verified in ${path.extname(docFile) || 'extension-less'} files`);
+  const decodedFragment = safeDecode(fragment);
+  if (!kind || kind === 'css') {
+    const range = LINE_FRAGMENT.exec(decodedFragment);
+    if (!range || !lineCount) return skipped(`anchors are not verified in ${path.extname(docFile) || 'extension-less'} files`);
+    const count = await lineCount(docFile);
+    if (count === null) return skipped(`could not read ${relative(rootDir, docFile)}`);
+    return checkLineRange(Number(range[1]), Number(range[2] ?? range[1]), count, relative(rootDir, docFile));
+  }
   const doc = await load(docFile);
   if (doc.unreadable) return skipped(`could not read ${relative(rootDir, docFile)}`);
-  const decodedFragment = safeDecode(fragment);
   if (doc.anchors.has(fragment) || doc.anchors.has(decodedFragment)) return ok();
   if (kind === 'html' && decodedFragment.toLowerCase() === 'top') return ok(); // HTML spec: scroll to top
   return broken(`anchor #${fragment} not found in ${relative(rootDir, docFile)}`);
+}
+
+/** Line count of `text`: a trailing newline does not add a line; empty text has 0 lines. */
+export function countLines(text) {
+  if (text === '') return 0;
+  const n = text.split('\n').length;
+  return text.endsWith('\n') ? n - 1 : n;
+}
+
+/** Number of lines in the file at `abs`, or null when it cannot be read. */
+async function countFileLines(abs) {
+  const text = await readFile(abs, 'utf8').catch(() => null);
+  return text === null ? null : countLines(text);
+}
+
+/** Verify a `#L<start>-L<end>` range against a file with `count` lines (`rel` names it in reasons). */
+function checkLineRange(start, end, count, rel) {
+  if (end < start) return broken(`invalid line range #L${start}-L${end}`);
+  const bad = start === 0 || start > count ? start : end > count ? end : null;
+  return bad === null ? ok() : broken(`line L${bad} out of range: ${rel} has ${count} lines`);
 }
 
 // `path.resolve` drops trailing slashes, so `trailingSlash` records that the link demanded a directory.

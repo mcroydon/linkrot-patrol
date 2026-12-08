@@ -21,6 +21,8 @@ Markdown, static-site, and social-card link auditor. Zero runtime dependencies; 
   absolute `http(s)` base, relative refs are checked as external URLs.
   Local paths are matched case-sensitively, like production web hosts, so
   `./Docs/Guide.md` pointing at `docs/guide.md` is broken even on macOS/Windows.
+  GitHub line fragments on links to source files (`src/cli.js#L42`, `lib/a.py#L10-L20`)
+  are checked against the file's line count; other fragments on non-document files are skipped.
 - **Standalone `.css` stylesheets**: `url(...)` and `@import` references resolve
   relative to the stylesheet's own directory (root-relative `/...` refs resolve
   against the site root, then `--public-dir`). Comments and `data:` URIs are skipped.
