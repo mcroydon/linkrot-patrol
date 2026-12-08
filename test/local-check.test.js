@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  checkLocalLinks, documentKind, parseHtml, publicCandidates, resolveAgainstBase, resolvePublicDirs,
+  checkLocalLinks, countLines, documentKind, parseHtml, publicCandidates, resolveAgainstBase, resolvePublicDirs,
 } from '../src/local-check.js';
 
 const lines = (...l) => l.join('\n');
@@ -143,7 +143,7 @@ test('directories, trailing slashes, non-document anchors, query-only links, and
   const dir = await fixture(t, {
     'README.md': lines(
       '[docs](docs/) [docsnoslash](docs) [anchor](docs/#welcome) [bad](docs/#nope)',
-      '[assets](assets/#x) [code](src/app.js#L10) [file-slash](guide.md/) [about](about)',
+      '[assets](assets/#x) [code](src/app.js#main) [file-slash](guide.md/) [about](about)',
       '[q](?tab=1) [abs](/guide.md) [mods](node_modules/pkg/README.md)',
     ),
     'docs/README.md': '# Welcome\n',
@@ -160,7 +160,7 @@ test('directories, trailing slashes, non-document anchors, query-only links, and
     [1, 'docs/#welcome', 'ok', null],
     [1, 'docs/#nope', 'broken', 'anchor #nope not found in docs/README.md'],
     [2, 'assets/#x', 'skipped', 'cannot verify anchor in a directory without an index document'],
-    [2, 'src/app.js#L10', 'skipped', 'anchors are not verified in .js files'],
+    [2, 'src/app.js#main', 'skipped', 'anchors are not verified in .js files'],
     [2, 'guide.md/', 'broken', 'file not found: guide.md'],
     [2, 'about', 'broken', 'file not found: about'],
     [3, '/guide.md', 'ok', null],
@@ -175,6 +175,55 @@ test('directories, trailing slashes, non-document anchors, query-only links, and
   assert.deepEqual(noIgnore.filter((f) => f.file !== 'README.md'), [
     { file: 'node_modules/pkg/README.md', line: 1, target: 'nowhere.md', status: 'broken', reason: 'file not found: node_modules/pkg/nowhere.md' },
   ]);
+});
+
+test('GitHub line fragments on source files are checked against the line count', async (t) => {
+  const dir = await fixture(t, {
+    'README.md': lines(
+      '[a](a.js#L1) [b](a.js#L5) [c](a.js#L2-L4) [d](a.js#L3C2-L4C7)',
+      '[e](a.js#L6) [f](a.js#L0) [g](a.js#L2-L9) [h](a.js#L4-L2) [i](a.js#foo)',
+      '[j](b.py#L3) [k](b.py#L4) [l](empty.txt#L1) [m](doc.md#L1) [n](a.js#%4C2-%4C3) [o](a.js#L1x)',
+      '[p](Makefile#L2) [q](Makefile#L3) [r](style.css#L1)',
+    ),
+    'a.js': '1\n2\n3\n4\n5\n',
+    'b.py': 'x\ny\n\nz', // no trailing newline: 4 lines (blank line 3 counts)
+    'empty.txt': '',
+    'doc.md': '# Title\n',
+    Makefile: 'all:\n\techo\n',
+    'style.css': 'a{}',
+  });
+  const findings = await checkLocalLinks(dir);
+  assert.deepEqual(findings.map((f) => [f.target, f.status, f.reason]), [
+    ['a.js#L1', 'ok', null],
+    ['a.js#L5', 'ok', null],
+    ['a.js#L2-L4', 'ok', null],
+    ['a.js#L3C2-L4C7', 'ok', null],
+    ['a.js#L6', 'broken', 'line L6 out of range: a.js has 5 lines'],
+    ['a.js#L0', 'broken', 'line L0 out of range: a.js has 5 lines'],
+    ['a.js#L2-L9', 'broken', 'line L9 out of range: a.js has 5 lines'],
+    ['a.js#L4-L2', 'broken', 'invalid line range #L4-L2'],
+    ['a.js#foo', 'skipped', 'anchors are not verified in .js files'],
+    ['b.py#L3', 'ok', null],
+    ['b.py#L4', 'ok', null],
+    ['empty.txt#L1', 'broken', 'line L1 out of range: empty.txt has 0 lines'],
+    ['doc.md#L1', 'broken', 'anchor #L1 not found in doc.md'],
+    ['a.js#%4C2-%4C3', 'ok', null],
+    ['a.js#L1x', 'skipped', 'anchors are not verified in .js files'],
+    ['Makefile#L2', 'ok', null],
+    ['Makefile#L3', 'broken', 'line L3 out of range: Makefile has 2 lines'],
+    ['style.css#L1', 'ok', null],
+  ]);
+});
+
+test('countLines ignores one trailing newline and treats empty text as 0 lines', () => {
+  assert.equal(countLines(''), 0);
+  assert.equal(countLines('\n'), 1);
+  assert.equal(countLines('a'), 1);
+  assert.equal(countLines('a\n'), 1);
+  assert.equal(countLines('a\nb'), 2);
+  assert.equal(countLines('a\nb\n'), 2);
+  assert.equal(countLines('a\r\nb\r\n'), 2);
+  assert.equal(countLines('a\n\n'), 2);
 });
 
 test('raw HTML in Markdown is checked with correct line numbers (CRLF, BOM)', async (t) => {
